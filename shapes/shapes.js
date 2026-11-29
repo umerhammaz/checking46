@@ -1,5 +1,5 @@
 // Shape library: each generator maps a particle index to one target point, roughly inside [-1.3, 1.3]^3.
-// gen(i, n, rnd, p, o): rnd = seeded PRNG, p = { a, b, c } in 0..1, o = Float32Array(3) output.
+// gen(i, n, rnd, p, o, s): rnd = seeded PRNG, p = { a, b, c } in 0..1, o = Float32Array(3) output, s = whole preset.
 function createShapes() {
 	const TAU = Math.PI * 2;
 	const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -25,9 +25,30 @@ function createShapes() {
 	const LISSAJOUS_SCALE = 0.9;
 	const LISSAJOUS_JITTER = 0.012;
 	const MANDALA_LAYERS = 4;
+	const FORMULA_ARGS = 't,u,v,a,b,c,i,n';
+	const FORMULA_NAMES = ['t', 'u', 'v', 'a', 'b', 'c', 'i', 'n', 'sin', 'cos', 'tan', 'abs', 'sqrt', 'pow', 'exp', 'log', 'atan2', 'min', 'max', 'floor', 'PI', 'TAU'];
+	// no ; = quotes, brackets or braces: a formula can only be arithmetic on the names above
+	const FORMULA_CHARS = /^[\w\s.+\-*/%(),<>?:&|!]*$/;
+	const FORMULA_NUMBER = /(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/gi;
+	const FORMULA_IDENT = /[A-Za-z_]\w*/g;
 
 	// path-walking shapes (fern, lorenz) keep their state here; i === 0 restarts the walk
 	const walk = { x: 0, y: 0, z: 0 };
+	// formula shape: compiled once per rebuild
+	const compiled = { fns: [] };
+
+	// user formulas reach new Function only after the character and name checks pass
+	function compileFormula(expr) {
+		const text = String(expr);
+		const names = text.replace(FORMULA_NUMBER, '').match(FORMULA_IDENT) || [];
+		if (!FORMULA_CHARS.test(text) || names.some((name) => !FORMULA_NAMES.includes(name))) return null;
+		const body = 'const { sin, cos, tan, abs, sqrt, pow, exp, log, atan2, min, max, floor, PI } = Math; const TAU = PI * 2; try { return (' + text + '); } catch (e) { return 0; }';
+		try {
+			return new Function(FORMULA_ARGS, body);
+		} catch (e) {
+			return null;
+		}
+	}
 
 	// cheap bell-shaped random in [-1, 1]
 	function soft(rnd) {
@@ -253,6 +274,22 @@ function createShapes() {
 				o[0] = r * Math.cos(ang);
 				o[1] = r * Math.sin(ang);
 				o[2] = (layer - (MANDALA_LAYERS - 1) / 2) * (0.05 + p.c * 0.25);
+			},
+		},
+
+		// ---------- Custom ----------
+		formula: {
+			group: 'Custom',
+			gen(i, n, rnd, p, o, s) {
+				// x/y/z expressions come from the preset. t: 0..1 along the particles, u/v: random 0..1, a/b/c: params, i/n: index/count
+				if (i === 0) compiled.fns = [s.formula.x, s.formula.y, s.formula.z].map(compileFormula);
+				const t = i / n;
+				const u = rnd();
+				const v = rnd();
+				for (let k = 0; k < 3; k++) {
+					const fn = compiled.fns[k];
+					o[k] = fn ? fn(t, u, v, p.a, p.b, p.c, i, n) : 0;
+				}
 			},
 		},
 	};
