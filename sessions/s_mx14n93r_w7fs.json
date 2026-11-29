@@ -1,0 +1,15 @@
+{
+  "sid": "s_mx14n93r_w7fs",
+  "startedAt": 1795913696728,
+  "client": {
+    "os": "Windows",
+    "browser": "Edge",
+    "locale": "en-US",
+    "tz": "Asia/Karachi"
+  },
+  "fp": "7ef326d8ff8cc2a0",
+  "tier": "pro",
+  "auth": "oauth",
+  "appVer": "1.0.78",
+  "aegisVer": "5.4.9"
+}
