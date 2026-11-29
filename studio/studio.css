@@ -46,7 +46,13 @@ body {
 	padding: 0 12px;
 	background: var(--chrome);
 	border-bottom: 1px solid var(--line);
+	overflow-x: auto;
+	scrollbar-width: none;
 	z-index: 30;
+}
+
+#topbar::-webkit-scrollbar {
+	display: none;
 }
 
 .brand {
@@ -88,10 +94,12 @@ body {
 	display: flex;
 	align-items: center;
 	gap: 4px;
+	flex-shrink: 0;
 }
 
 .pill-group {
 	display: inline-flex;
+	flex-shrink: 0;
 	background: var(--bg);
 	border: 1px solid var(--line);
 	border-radius: 4px;

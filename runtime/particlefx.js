@@ -185,7 +185,6 @@ function createParticleFX(SHAPES) {
 		const lightZ = new Float32Array(MAX_LIGHTS);
 		const linkX = new Float32Array(LINK_SAMPLE);
 		const linkY = new Float32Array(LINK_SAMPLE);
-		const linkG = new Uint8Array(LINK_SAMPLE);
 		const cursor = { x: 0, y: 0, gx: 0, gy: 0 };
 		const lastBounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, cx: 0, cy: 0, w: 0, h: 0, empty: true };
 
@@ -225,6 +224,7 @@ function createParticleFX(SHAPES) {
 		let playing = true;
 		let visible = true;
 		let svgCollector = null;
+		let svgLinks = null;
 
 		function tierOf() {
 			return TIERS[s.render.quality] || TIERS.normal;
@@ -290,16 +290,14 @@ function createParticleFX(SHAPES) {
 					let k = sh / SHADE_MAX;
 					k = Math.pow(Math.max(0, Math.min(1, k)), invGamma);
 					k = Math.max(0, Math.min(1, (k - 0.5) * contrast + 0.5));
-					let v;
 					if (ink) {
-						const base = g / 255;
-						const dark = base * (1 - INK_LIT) + (1 - k) * INK_LIT * (1 - base * 0.4);
-						v = Math.round((1 - Math.max(0, Math.min(1, dark))) * 255);
+						const v = Math.round(Math.max(0, Math.min(255, g)));
+						const a = Math.round(Math.max(0, Math.min(255, k * 255)));
+						lut[(c << SHADE_SHIFT) | sh] = ((a & 255) << 24) | ((v & 255) << 16) | ((v & 255) << 8) | (v & 255);
 					} else {
-						v = Math.round(Math.max(0, Math.min(255, g * k)));
+						const v = Math.round(Math.max(0, Math.min(255, g * k)));
+						lut[(c << SHADE_SHIFT) | sh] = ((v & 255) << 24) | 0x00ffffff;
 					}
-					const a = ink ? Math.round((1 - v / 255) * 255) : v;
-					lut[(c << SHADE_SHIFT) | sh] = ((a & 255) << 24) | ((v & 255) << 16) | ((v & 255) << 8) | (v & 255);
 				}
 			}
 		}
@@ -454,7 +452,6 @@ function createParticleFX(SHAPES) {
 					normZ[i] = nz / len;
 				} else {
 					normX[i] = 0;
-					normY = normY;
 					normY[i] = 1;
 					normZ[i] = 0;
 				}
@@ -540,6 +537,7 @@ function createParticleFX(SHAPES) {
 			buf = new Uint32Array(image.data.buffer);
 			ctx.fillStyle = bgCss;
 			if (!s.render.transparent) ctx.fillRect(0, 0, rw, rh);
+			if (!playing && n > 0) renderScene(0, ctx, rw, rh, false);
 		}
 
 		function plotPixel(x, y, col) {
@@ -549,9 +547,9 @@ function createParticleFX(SHAPES) {
 			if (ink) {
 				if ((col >>> 24) > (dst >>> 24)) buf[idx] = col;
 			} else {
-				const a = (col & 255) + (dst & 255);
+				const a = (col >>> 24) + (dst >>> 24);
 				const v = a > 255 ? 255 : a;
-				buf[idx] = (v << 24) | (v << 16) | (v << 8) | v;
+				buf[idx] = (v << 24) | 0x00ffffff;
 			}
 		}
 
@@ -622,13 +620,14 @@ function createParticleFX(SHAPES) {
 			}
 		}
 
-		function renderScene(dt, targetCtx, w, h, collectSvg) {
+		function renderScene(dt, targetCtx, w, h, collectSvg, sizeScale) {
 			const m = s.motion;
 			const r = s.render;
 			const L = s.light;
 			const mods = s.mods;
+			const scaleMul = sizeScale || 1;
 			const stepDt = reduced ? 0 : dt * m.speed;
-			if (!collectSvg) {
+			if (!collectSvg && !sizeScale) {
 				time += stepDt;
 				yaw += stepDt * m.spin;
 			}
@@ -668,7 +667,7 @@ function createParticleFX(SHAPES) {
 			const hasDof = (r.dof || 0) > 0.001;
 			const focusDepth = CAM_DIST - (r.focus || 0);
 			const dofAmt = r.dof || 0;
-			const doLinks = !collectSvg && (r.links || 0) > 0.01;
+			const doLinks = (r.links || 0) > 0.01;
 			const linkStep = doLinks ? Math.max(1, (n / LINK_SAMPLE) | 0) : 1;
 			let linkCount = 0;
 
@@ -702,15 +701,15 @@ function createParticleFX(SHAPES) {
 					y += Math.sin(x * WAVE_FREQ + time * WAVE_RATE) * m.wave;
 				}
 
-				if (hasCut) {
-					const projCut = x * cutCos + y * cutSin;
-					if (projCut > cutPlane) continue;
-				}
-
 				const x1 = x * cosY - z * sinY;
 				const z1 = x * sinY + z * cosY;
 				const y2 = y * cosP - z1 * sinP;
 				const z2 = y * sinP + z1 * cosP;
+
+				if (hasCut) {
+					const projCut = x1 * cutCos + y2 * cutSin;
+					if (projCut > cutPlane) continue;
+				}
 
 				const depth = CAM_DIST - (z2 + zShift);
 				if (depth < MIN_DEPTH) continue;
@@ -744,13 +743,14 @@ function createParticleFX(SHAPES) {
 					const specVal = Math.pow(specDot, 10) * SPEC_GAIN * L.specular;
 
 					const lit = L.ambient + (kd + fd) * L.strength + rimVal + specVal * TONE_WHITE;
-					shade = Math.max(0, Math.min(1, dFade * lit));
+					const litWeight = ink ? Math.max(0.18, 1.15 - lit * 0.78) : lit;
+					shade = Math.max(0, Math.min(1, dFade * litWeight));
 				}
 
-				let ptSize = r.size;
+				let ptSize = r.size * scaleMul;
 				if (hasDof) {
 					const blur = Math.abs(depth - focusDepth) * dofAmt;
-					ptSize = Math.min(4, ptSize + blur * 1.4);
+					ptSize = Math.min(4 * scaleMul, ptSize + blur * 1.4 * scaleMul);
 					shade *= Math.max(0.18, 1 - blur * DOF_DIM * 0.45);
 				}
 
@@ -762,6 +762,12 @@ function createParticleFX(SHAPES) {
 				const shadeLvl = (shade * SHADE_MAX) | 0;
 				const cIdx = pc[i];
 
+				if (doLinks && i % linkStep === 0 && linkCount < LINK_SAMPLE && sx >= 0 && sy >= 0 && sx < w && sy < h) {
+					linkX[linkCount] = sx;
+					linkY[linkCount] = sy;
+					linkCount++;
+				}
+
 				if (collectSvg) {
 					if (sx >= -10 && sy >= -10 && sx <= w + 10 && sy <= h + 10) {
 						svgCollector.push({ x: sx, y: sy, z: depth, r: ptSize * (r.style === 'halftone' ? 0.5 + shade : 0.65), col: lut[(cIdx << SHADE_SHIFT) | shadeLvl], shade });
@@ -769,35 +775,58 @@ function createParticleFX(SHAPES) {
 					continue;
 				}
 
-				if (doLinks && i % linkStep === 0 && linkCount < LINK_SAMPLE && sx >= 0 && sy >= 0 && sx < w && sy < h) {
-					linkX[linkCount] = sx;
-					linkY[linkCount] = sy;
-					linkG[linkCount] = grayRamp[cIdx];
-					linkCount++;
-				}
-
 				plotSplat(sx, sy, cIdx, shadeLvl, ptSize, r.style || 'soft');
 			}
 
-			if (bMinX <= bMaxX) {
-				lastBounds.minX = bMinX;
-				lastBounds.maxX = bMaxX;
-				lastBounds.minY = bMinY;
-				lastBounds.maxY = bMaxY;
-				lastBounds.cx = (bMinX + bMaxX) * 0.5;
-				lastBounds.cy = (bMinY + bMaxY) * 0.5;
-				lastBounds.w = bMaxX - bMinX;
-				lastBounds.h = bMaxY - bMinY;
-				lastBounds.empty = false;
-			} else {
-				lastBounds.empty = true;
+			if (!collectSvg && !sizeScale) {
+				if (bMinX <= bMaxX) {
+					lastBounds.minX = bMinX;
+					lastBounds.maxX = bMaxX;
+					lastBounds.minY = bMinY;
+					lastBounds.maxY = bMaxY;
+					lastBounds.cx = (bMinX + bMaxX) * 0.5;
+					lastBounds.cy = (bMinY + bMaxY) * 0.5;
+					lastBounds.w = bMaxX - bMinX;
+					lastBounds.h = bMaxY - bMinY;
+					lastBounds.empty = false;
+				} else {
+					lastBounds.empty = true;
+				}
 			}
 
-			if (collectSvg) return;
+			if (collectSvg) {
+				if (doLinks && linkCount > 1 && svgLinks) {
+					const maxDist = minDim * LINK_SPAN * (0.4 + r.links * 0.9);
+					const maxD2 = maxDist * maxDist;
+					for (let a = 0; a < linkCount; a++) {
+						const ax = linkX[a];
+						const ay = linkY[a];
+						let linksForPt = 0;
+						for (let b = a + 1; b < linkCount && linksForPt < 3; b++) {
+							const dx = ax - linkX[b];
+							const dy = ay - linkY[b];
+							const d2 = dx * dx + dy * dy;
+							if (d2 > 9 && d2 < maxD2) {
+								svgLinks.push({ x1: ax, y1: ay, x2: linkX[b], y2: linkY[b], op: (1 - Math.sqrt(d2) / maxDist) * 0.28 * r.links });
+								linksForPt++;
+							}
+						}
+					}
+				}
+				return;
+			}
 
 			octx.putImageData(image, 0, 0);
 			if (r.transparent) {
-				targetCtx.clearRect(0, 0, w, h);
+				if (r.trail > 0.005) {
+					targetCtx.save();
+					targetCtx.globalCompositeOperation = 'destination-out';
+					targetCtx.fillStyle = 'rgba(0,0,0,' + (1 - r.trail).toFixed(3) + ')';
+					targetCtx.fillRect(0, 0, w, h);
+					targetCtx.restore();
+				} else {
+					targetCtx.clearRect(0, 0, w, h);
+				}
 			} else if (r.trail > 0.005) {
 				targetCtx.globalAlpha = 1 - r.trail;
 				targetCtx.fillStyle = bgCss;
@@ -814,7 +843,7 @@ function createParticleFX(SHAPES) {
 				const maxDist = minDim * LINK_SPAN * (0.4 + r.links * 0.9);
 				const maxD2 = maxDist * maxDist;
 				targetCtx.save();
-				targetCtx.lineWidth = 0.75;
+				targetCtx.lineWidth = 0.75 * scaleMul;
 				const strokeGray = ink ? 24 : 230;
 				for (let a = 0; a < linkCount; a++) {
 					const ax = linkX[a];
@@ -916,7 +945,7 @@ function createParticleFX(SHAPES) {
 			merge(s, patch);
 			if (s.render.quality !== prevQuality) resize();
 			if (lutDirty || JSON.stringify(s.color.stops) !== prevStops) buildLut();
-			if (heavy) buildTargets(false);
+			if (heavy) buildTargets(!playing);
 			else if (s.color.mode !== prevColorMode) rebuildColors();
 
 			if (!playing) renderScene(0, ctx, rw, rh, false);
@@ -926,25 +955,38 @@ function createParticleFX(SHAPES) {
 			const w = Math.max(320, Math.round(host.clientWidth || rw || 800));
 			const h = Math.max(320, Math.round(host.clientHeight || rh || 800));
 			svgCollector = [];
+			svgLinks = [];
 			renderScene(0, ctx, w, h, true);
 			svgCollector.sort((a, b) => b.z - a.z);
 			const out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">'];
 			if (!s.render.transparent) out.push('<rect width="100%" height="100%" fill="' + bgCss + '"/>');
-			const isRect = s.render.style === 'crisp';
+			if (svgLinks.length) {
+				const linkHex = grayToHex(ink ? 24 : 230);
+				for (let i = 0; i < svgLinks.length; i++) {
+					const ln = svgLinks[i];
+					out.push('<line x1="' + ln.x1.toFixed(1) + '" y1="' + ln.y1.toFixed(1) + '" x2="' + ln.x2.toFixed(1) + '" y2="' + ln.y2.toFixed(1) + '" stroke="' + linkHex + '" stroke-opacity="' + ln.op.toFixed(3) + '" stroke-width="0.75"/>');
+				}
+			}
+			const style = s.render.style;
 			for (let i = 0; i < svgCollector.length; i++) {
 				const pt = svgCollector[i];
-				const v = pt.col & 255;
-				const hex = grayToHex(v);
-				const op = Math.max(0.08, Math.min(1, pt.shade)).toFixed(2);
-				if (isRect) {
+				const hex = grayToHex(pt.col & 255);
+				const op = Math.max(0.04, (pt.col >>> 24) / 255).toFixed(2);
+				if (style === 'crisp') {
 					const sz = (pt.r * 1.6).toFixed(1);
 					out.push('<rect x="' + (pt.x - pt.r * 0.8).toFixed(1) + '" y="' + (pt.y - pt.r * 0.8).toFixed(1) + '" width="' + sz + '" height="' + sz + '" fill="' + hex + '" fill-opacity="' + op + '"/>');
+				} else if (style === 'cross') {
+					const arm = Math.max(1, pt.r * 1.2);
+					const x = pt.x.toFixed(1);
+					const y = pt.y.toFixed(1);
+					out.push('<path d="M' + (pt.x - arm).toFixed(1) + ' ' + y + 'H' + (pt.x + arm).toFixed(1) + 'M' + x + ' ' + (pt.y - arm).toFixed(1) + 'V' + (pt.y + arm).toFixed(1) + '" stroke="' + hex + '" stroke-opacity="' + op + '" stroke-width="1"/>');
 				} else {
 					out.push('<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="' + pt.r.toFixed(1) + '" fill="' + hex + '" fill-opacity="' + op + '"/>');
 				}
 			}
 			out.push('</svg>');
 			svgCollector = null;
+			svgLinks = null;
 			return out.join('\n');
 		}
 
@@ -970,7 +1012,7 @@ function createParticleFX(SHAPES) {
 			buf = new Uint32Array(image.data.buffer);
 			const savedTrail = s.render.trail;
 			s.render.trail = 0;
-			renderScene(0, snapCtx, sw, sh, false);
+			renderScene(0, snapCtx, sw, sh, false, mult);
 			s.render.trail = savedTrail;
 			rw = prevW;
 			rh = prevH;

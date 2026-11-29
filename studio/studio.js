@@ -47,6 +47,7 @@
 	const HOLD_DELAY_MS = 180;
 	const DETENT_MS = 95;
 	const HISTORY_MAX = 100;
+	const SHARE_HASH_MAX = 8192;
 	const LUMA_R = 0.299;
 	const LUMA_G = 0.587;
 	const LUMA_B = 0.114;
@@ -271,6 +272,11 @@
 	let histIdx = -1;
 	let histDebounce = 0;
 	let suppressingHist = false;
+	const cloudPool = [];
+	const cloudIds = new Map();
+	let dragDepth = 0;
+	let recording = false;
+	let lastLibShape = 'blackhole';
 
 	function el(tag, props, children) {
 		const node = Object.assign(document.createElement(tag), props);
@@ -444,10 +450,29 @@
 	layoutFrame();
 	const fx = FX.mount(frame, initialPreset(), { forceMotion: true });
 
+	function packHistory(preset) {
+		if (preset.cloud) {
+			let id = cloudIds.get(preset.cloud);
+			if (id === undefined) {
+				id = cloudPool.length;
+				cloudPool.push(preset.cloud);
+				cloudIds.set(preset.cloud, id);
+			}
+			preset.cloud = id;
+		}
+		return JSON.stringify(preset);
+	}
+
+	function unpackHistory(raw) {
+		const preset = JSON.parse(raw);
+		if (typeof preset.cloud === 'number') preset.cloud = cloudPool[preset.cloud] || '';
+		return preset;
+	}
+
 	function recordHistory(immediate) {
 		if (suppressingHist) return;
 		const commit = () => {
-			const snap = JSON.stringify(fx.getPreset());
+			const snap = packHistory(fx.getPreset());
 			if (histIdx >= 0 && history[histIdx] === snap) return;
 			history = history.slice(0, histIdx + 1);
 			history.push(snap);
@@ -460,36 +485,40 @@
 		else histDebounce = setTimeout(commit, 320);
 	}
 
+	function restoreHistory(label) {
+		suppressingHist = true;
+		fx.set(unpackHistory(history[histIdx]));
+		suppressingHist = false;
+		syncUI();
+		renderOverlay();
+		syncStudioUI();
+		note(label);
+	}
+
 	function undo() {
 		if (histIdx <= 0) return;
 		histIdx--;
-		suppressingHist = true;
-		fx.set(JSON.parse(history[histIdx]));
-		suppressingHist = false;
-		syncUI();
-		syncStudioUI();
-		note('Undo');
+		restoreHistory('Undo');
 	}
 
 	function redo() {
 		if (histIdx >= history.length - 1) return;
 		histIdx++;
-		suppressingHist = true;
-		fx.set(JSON.parse(history[histIdx]));
-		suppressingHist = false;
-		syncUI();
-		syncStudioUI();
-		note('Redo');
+		restoreHistory('Redo');
 	}
 
 	function updateScene(patch, immediateHist) {
 		fx.set(patch);
+		const cur = fx.getPreset().shape;
+		if (cur !== 'formula' && cur !== 'sdf' && cur !== 'cloud') lastLibShape = cur;
 		syncUI();
 		renderOverlay();
 		recordHistory(!!immediateHist);
 	}
 
 	function applyPreset(patch) {
+		strokes = [];
+		renderDrawPreview();
 		updateScene(FX.merge(FX.clone(FX.defaults), sanitizePreset(patch)), true);
 	}
 
@@ -754,7 +783,10 @@
 	}
 
 	function bakeStrokes() {
-		if (!strokes.length) return;
+		if (!strokes.length) {
+			if (fx.getPreset().shape === 'cloud') updateScene({ cloud: '' }, true);
+			return;
+		}
 		const cloud = IMPORTERS.fromStrokes(strokes, {
 			count: studio.cloudBudget,
 			symmetry: studio.drawSym,
@@ -805,7 +837,7 @@
 		const p = fx.getPreset();
 		updateScene({
 			light: {
-				mode: p.light.mode === 'off' ? 'studio' : p.light.mode,
+				mode: p.light.mode === 'off' || p.light.mode === 'cursor' ? 'studio' : p.light.mode,
 				angle: round2(nx * Math.PI),
 				height: round2(ny),
 			},
@@ -902,15 +934,21 @@
 		{ passive: false }
 	);
 
-	stage.addEventListener('dragover', (e) => {
+	stage.addEventListener('dragenter', (e) => {
 		e.preventDefault();
+		dragDepth++;
 		stage.classList.add('stage-drop');
 	});
-	stage.addEventListener('dragleave', (e) => {
-		if (e.target === stage) stage.classList.remove('stage-drop');
+	stage.addEventListener('dragover', (e) => {
+		e.preventDefault();
+	});
+	stage.addEventListener('dragleave', () => {
+		dragDepth = Math.max(0, dragDepth - 1);
+		if (!dragDepth) stage.classList.remove('stage-drop');
 	});
 	stage.addEventListener('drop', async (e) => {
 		e.preventDefault();
+		dragDepth = 0;
 		stage.classList.remove('stage-drop');
 		const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
 		if (!file) return;
@@ -972,7 +1010,7 @@
 	let detent = { x: 0, y: 0, z: 0 };
 
 	function isTextFocused(target) {
-		return target && target.matches && target.matches('input[type=text], input[type=number], textarea, select, [contenteditable]');
+		return target && target.matches && target.matches('input, textarea, select, [contenteditable]');
 	}
 
 	function nudgeAxis(dx, dy, dz, isTap) {
@@ -1070,6 +1108,7 @@
 	}
 
 	document.addEventListener('keydown', (e) => {
+		keyMods = { shift: e.shiftKey, fine: e.ctrlKey || e.metaKey, alt: e.altKey };
 		if (isTextFocused(e.target)) return;
 		const lower = e.key.toLowerCase();
 
@@ -1128,6 +1167,7 @@
 			'0': () => alignAction('both', 'center'),
 			c: () => alignAction('both', 'center'),
 			w: () => nudgeAxis(0, 0, 0.05, true),
+			q: () => nudgeAxis(0, 0, -0.05, true),
 		};
 		const action = HOTKEYS[lower];
 		if (!action) return;
@@ -1136,6 +1176,7 @@
 	});
 
 	document.addEventListener('keyup', (e) => {
+		keyMods = { shift: e.shiftKey, fine: e.ctrlKey || e.metaKey, alt: e.altKey };
 		if (heldKeys.has(e.key)) {
 			heldKeys.delete(e.key);
 			keyTimes.delete(e.key);
@@ -1255,22 +1296,34 @@
 	}
 
 	function recordWebm() {
+		if (recording) return;
 		if (!fx.canvas.captureStream || typeof MediaRecorder === 'undefined') {
-			note('WebM capture unsupported in this browser');
+			note('Video capture unsupported in this browser');
 			return;
 		}
+		const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+		const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+		if (!mime) {
+			note('No supported video codec in this browser');
+			return;
+		}
+		recording = true;
+		const wasPaused = paused;
+		if (wasPaused) fx.play();
 		const chunks = [];
 		const stream = fx.canvas.captureStream(60);
-		const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
 		const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
 		rec.ondataavailable = (e) => {
 			if (e.data && e.data.size) chunks.push(e.data);
 		};
 		rec.onstop = () => {
-			downloadBlob('particle-loop.webm', new Blob(chunks, { type: 'video/webm' }));
+			recording = false;
+			if (wasPaused) fx.pause();
+			const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+			downloadBlob('particle-loop.' + ext, new Blob(chunks, { type: mime.split(';')[0] }));
 		};
 		rec.start();
-		note('Recording ' + studio.loopSec + 's WebM loop...');
+		note('Recording ' + studio.loopSec + 's loop...');
 		setTimeout(() => {
 			if (rec.state !== 'inactive') rec.stop();
 		}, studio.loopSec * 1000);
@@ -1380,6 +1433,10 @@
 			if (sourcePanes[s]) sourcePanes[s].style.display = s === name ? 'block' : 'none';
 			if (sourceBtns[s]) sourceBtns[s].classList.toggle('active', s === name);
 		});
+		const cur = fx.getPreset().shape;
+		if (name === 'Formula' && cur !== 'formula') updateScene({ shape: 'formula' }, true);
+		else if (name === 'SDF' && cur !== 'sdf') updateScene({ shape: 'sdf' }, true);
+		else if (name === 'Library' && (cur === 'formula' || cur === 'sdf' || cur === 'cloud')) updateScene({ shape: lastLibShape }, true);
 	}
 
 	const modalBackdrop = el('div', {
@@ -1399,7 +1456,7 @@
 		['Center Both', '0 / C'],
 		['Nudge X/Y/Z', 'Arrows'],
 		['Coarse / Fine', 'Shift / Cmd'],
-		['Depth Forward', 'W / PgUp'],
+		['Depth Fwd / Back', 'W / Q'],
 		['Snap Override', 'Alt + Drag'],
 		['Undo / Redo', 'Cmd+Z / Shift'],
 		['Randomize', 'R'],
@@ -1428,6 +1485,7 @@
 	const shapeGroups = {};
 	Object.keys(FX.shapes).forEach((name) => {
 		const group = FX.shapes[name].group;
+		if (group === 'Custom') return;
 		(shapeGroups[group] = shapeGroups[group] || []).push(name);
 	});
 
@@ -1459,11 +1517,28 @@
 			const onUp = () => {
 				out.removeEventListener('pointermove', onMove);
 				out.removeEventListener('pointerup', onUp);
+				out.removeEventListener('pointercancel', onUp);
 				recordHistory(true);
 			};
 			out.addEventListener('pointermove', onMove);
 			out.addEventListener('pointerup', onUp);
+			out.addEventListener('pointercancel', onUp);
 		});
+	}
+
+	function wireLocalRange(input, out, defVal, fmt, onChange, onCommit) {
+		const apply = (val, imm) => {
+			input.value = val;
+			out.textContent = fmt(val);
+			if (onChange) onChange(val, imm);
+			if (imm && onCommit) onCommit(val);
+		};
+		const reset = () => apply(defVal, true);
+		input.addEventListener('input', () => apply(Number(input.value), false));
+		if (onCommit) input.addEventListener('change', () => onCommit(Number(input.value)));
+		input.addEventListener('dblclick', reset);
+		out.addEventListener('dblclick', reset);
+		attachScrub(out, input, (v) => apply(v, false));
 	}
 
 	function addControl(spec) {
@@ -1477,8 +1552,10 @@
 				out.textContent = pct + '%';
 				updateScene(nest(spec.path, hex), imm);
 			};
+			const resetTone = () => applyPct(hexToPercent(get(FX.defaults, spec.path)), true);
 			input.addEventListener('input', () => applyPct(Number(input.value), false));
-			input.addEventListener('dblclick', () => applyPct(hexToPercent(get(FX.defaults, spec.path)), true));
+			input.addEventListener('dblclick', resetTone);
+			out.addEventListener('dblclick', resetTone);
 			attachScrub(out, input, (v) => applyPct(Math.round(v), false));
 			syncers.push((preset) => {
 				const pct = hexToPercent(get(preset, spec.path));
@@ -1526,7 +1603,9 @@
 		syncers.push((preset) => {
 			const value = get(preset, spec.path);
 			if (isCheck) input.checked = !!value;
-			else input.value = value;
+			else if (spec.options) {
+				if (Array.from(input.options).some((opt) => opt.value === String(value))) input.value = value;
+			} else input.value = value;
 			if (isRange) out.textContent = Number(value).toFixed(String(spec.input.step).includes('.') ? Math.min(2, String(spec.input.step).split('.')[1].length) : 0);
 		});
 		return el('label', { className: 'row' }, [el('span', { textContent: spec.label }), input, out]);
@@ -1624,10 +1703,7 @@
 
 		const budgetSlider = el('input', { type: 'range', min: 1500, max: 20000, step: 500, value: studio.cloudBudget });
 		const budgetOut = el('output', { textContent: studio.cloudBudget });
-		budgetSlider.addEventListener('input', () => {
-			studio.cloudBudget = Number(budgetSlider.value);
-			budgetOut.textContent = studio.cloudBudget;
-		});
+		wireLocalRange(budgetSlider, budgetOut, 9000, (v) => String(Math.round(v)), (v) => (studio.cloudBudget = Math.round(v)));
 		const cloudStatus = el('div', { className: 'status-line' });
 		syncers.push((p) => {
 			cloudStatus.textContent = p.cloud ? 'Baked cloud: ' + Math.floor(p.cloud.length / 6) + ' pts · ' + sizeOf(p.cloud) : 'No custom cloud baked yet';
@@ -1648,10 +1724,7 @@
 		['fill', 'outline'].forEach((m) => svgMode.append(el('option', { value: m, textContent: m })));
 		const svgDepth = el('input', { type: 'range', min: 0, max: 0.8, step: 0.02, value: studio.svgOpts.depth });
 		const svgDepthOut = el('output', { textContent: studio.svgOpts.depth.toFixed(2) });
-		svgDepth.addEventListener('input', () => {
-			studio.svgOpts.depth = Number(svgDepth.value);
-			svgDepthOut.textContent = studio.svgOpts.depth.toFixed(2);
-		});
+		wireLocalRange(svgDepth, svgDepthOut, 0.18, (v) => v.toFixed(2), (v) => (studio.svgOpts.depth = v));
 		svgMode.addEventListener('input', () => (studio.svgOpts.mode = svgMode.value));
 		const svgFile = el('input', { type: 'file', accept: '.svg', style: 'display:none' });
 		svgFile.addEventListener('change', () => {
@@ -1688,7 +1761,8 @@
 		const textTrackOut = el('output', { textContent: '0.00' });
 		const textCurve = el('input', { type: 'range', min: -1.4, max: 1.4, step: 0.05, value: 0 });
 		const textCurveOut = el('output', { textContent: '0.00' });
-		const buildText = () => {
+		let textTimer = 0;
+		const buildText = (immediate) => {
 			studio.textOpts.text = textArea.value || 'MONO';
 			studio.textOpts.font = fontSel.value;
 			studio.textOpts.mode = textMode.value;
@@ -1698,13 +1772,22 @@
 			textDepthOut.textContent = studio.textOpts.depth.toFixed(2);
 			textTrackOut.textContent = studio.textOpts.tracking.toFixed(2);
 			textCurveOut.textContent = studio.textOpts.curve.toFixed(2);
-			const cloud = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
-			if (cloud) {
-				updateScene({ shape: 'cloud', cloud }, true);
-				note('Typography built · ' + sizeOf(cloud));
-			}
+			const run = () => {
+				const cloud = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
+				if (cloud) {
+					updateScene({ shape: 'cloud', cloud }, !!immediate);
+					if (immediate) note('Typography built · ' + sizeOf(cloud));
+				}
+			};
+			clearTimeout(textTimer);
+			if (immediate) run();
+			else textTimer = setTimeout(run, 80);
 		};
-		[textDepth, textTrack, textCurve].forEach((inp) => inp.addEventListener('input', buildText));
+		wireLocalRange(textDepth, textDepthOut, 0.22, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));
+		wireLocalRange(textTrack, textTrackOut, 0, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));
+		wireLocalRange(textCurve, textCurveOut, 0, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));
+		fontSel.addEventListener('change', () => buildText(true));
+		textMode.addEventListener('change', () => buildText(true));
 		const textPane = el('div', {}, [
 			textArea,
 			el('label', { className: 'row' }, [el('span', { textContent: 'Font' }), fontSel, el('output')]),
@@ -1712,7 +1795,7 @@
 			el('label', { className: 'row' }, [el('span', { textContent: 'Extrude' }), textDepth, textDepthOut]),
 			el('label', { className: 'row' }, [el('span', { textContent: 'Tracking' }), textTrack, textTrackOut]),
 			el('label', { className: 'row' }, [el('span', { textContent: 'Cyl. Wrap' }), textCurve, textCurveOut]),
-			el('div', { className: 'btns' }, [btn('Generate 3D Type', buildText, { className: 'primary' }), btn('Center', () => alignAction('both', 'center'))]),
+			el('div', { className: 'btns' }, [btn('Generate 3D Type', () => buildText(true), { className: 'primary' }), btn('Center', () => alignAction('both', 'center'))]),
 		]);
 
 		const imgFile = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
@@ -1735,7 +1818,9 @@
 			imgThreshOut.textContent = studio.imgOpts.threshold.toFixed(2);
 			resampleImage();
 		};
-		[imgMode, imgDepth, imgThresh, imgInv].forEach((inp) => inp.addEventListener('change', onImgChange));
+		wireLocalRange(imgDepth, imgDepthOut, 0.45, (v) => v.toFixed(2), (v) => (studio.imgOpts.depth = v), onImgChange);
+		wireLocalRange(imgThresh, imgThreshOut, 0.12, (v) => v.toFixed(2), (v) => (studio.imgOpts.threshold = v), onImgChange);
+		[imgMode, imgInv].forEach((inp) => inp.addEventListener('change', onImgChange));
 		const imgPane = el('div', {}, [
 			el('p', { className: 'hint', textContent: 'Drop PNG/JPG/WebP onto canvas or upload below.' }),
 			el('label', { className: 'row' }, [el('span', { textContent: 'Mode' }), imgMode, el('output')]),
@@ -1770,11 +1855,7 @@
 		});
 		const thickRng = el('input', { type: 'range', min: 0.01, max: 0.25, step: 0.01, value: studio.drawThick });
 		const thickOut = el('output', { textContent: studio.drawThick.toFixed(2) });
-		thickRng.addEventListener('input', () => {
-			studio.drawThick = Number(thickRng.value);
-			thickOut.textContent = studio.drawThick.toFixed(2);
-			bakeStrokes();
-		});
+		wireLocalRange(thickRng, thickOut, 0.05, (v) => v.toFixed(2), (v) => (studio.drawThick = v), bakeStrokes);
 		const drawPane = el('div', {}, [
 			el('p', { className: 'hint', textContent: 'Activate Draw tool (B) and sketch directly on the canvas. Enable Lathe to revolve 360°.' }),
 			el('label', { className: 'row' }, [el('span', { textContent: 'Symmetry' }), symSel, el('output')]),
@@ -1790,6 +1871,7 @@
 				btn('Clear', () => {
 					strokes = [];
 					renderDrawPreview();
+					bakeStrokes();
 				}),
 			]),
 		]);
@@ -1797,15 +1879,19 @@
 		const fxIn = el('input', { type: 'text', spellcheck: false });
 		const fyIn = el('input', { type: 'text', spellcheck: false });
 		const fzIn = el('input', { type: 'text', spellcheck: false });
-		const fErr = el('div', { className: 'status-line', textContent: 'Helpers: clamp mix fract mod smoothstep hash noise3 hypot sign PI TAU' });
+		const fHelp = 'Helpers: clamp mix fract mod smoothstep hash noise3 hypot sign PI TAU';
+		const fErr = el('div', { className: 'status-line', textContent: fHelp });
 		const applyFormula = () => {
 			updateScene({ shape: 'formula', formula: { x: fxIn.value, y: fyIn.value, z: fzIn.value } }, false);
 		};
 		[fxIn, fyIn, fzIn].forEach((inp) => inp.addEventListener('input', applyFormula));
 		syncers.push((p) => {
-			fxIn.value = p.formula.x;
-			fyIn.value = p.formula.y;
-			fzIn.value = p.formula.z;
+			if (document.activeElement !== fxIn) fxIn.value = p.formula.x;
+			if (document.activeElement !== fyIn) fyIn.value = p.formula.y;
+			if (document.activeElement !== fzIn) fzIn.value = p.formula.z;
+			const err = p.shape === 'formula' ? FX.shapes.formula.error : '';
+			fErr.textContent = err || fHelp;
+			fErr.classList.toggle('err', !!err);
 		});
 		const formulaPane = el('div', {}, [
 			el('label', { className: 'row' }, [el('span', { textContent: 'x =' }), fxIn, el('output')]),
@@ -1822,13 +1908,18 @@
 		]);
 
 		const sdfArea = el('textarea', { spellcheck: false });
+		const sdfErr = el('div', { className: 'status-line' });
 		sdfArea.addEventListener('input', () => updateScene({ shape: 'sdf', sdf: sdfArea.value }, false));
 		syncers.push((p) => {
 			if (document.activeElement !== sdfArea) sdfArea.value = p.sdf;
+			const err = p.shape === 'sdf' ? FX.shapes.sdf.error : '';
+			sdfErr.textContent = err;
+			sdfErr.classList.toggle('err', !!err);
 		});
 		const sdfPane = el('div', {}, [
 			el('p', { className: 'hint', textContent: 'Zero-surface f(x, y, z, a, b, c) = 0 projected analytically.' }),
 			sdfArea,
+			sdfErr,
 			el(
 				'div',
 				{ className: 'btns' },
@@ -1910,16 +2001,22 @@
 		const anchorGrid = el('div', { className: 'anchor-grid' });
 		[-1, 0, 1].forEach((ay) => {
 			[-1, 0, 1].forEach((ax) => {
-				anchorGrid.append(
-					el('button', {
-						className: 'anchor-dot',
-						title: (ay < 0 ? 'Top' : ay > 0 ? 'Bottom' : 'Mid') + ' ' + (ax < 0 ? 'Left' : ax > 0 ? 'Right' : 'Center'),
-						onclick(e) {
-							e.currentTarget.blur();
-							anchorPlace(ax, ay);
-						},
-					})
-				);
+				const dot = el('button', {
+					className: 'anchor-dot',
+					title: (ay < 0 ? 'Top' : ay > 0 ? 'Bottom' : 'Mid') + ' ' + (ax < 0 ? 'Left' : ax > 0 ? 'Right' : 'Center'),
+					onclick(e) {
+						e.currentTarget.blur();
+						anchorPlace(ax, ay);
+					},
+				});
+				syncers.push((p) => {
+					const ref = getRefOffset();
+					const edge = 0.5 - studio.safeMargin;
+					const tx = ax === 0 ? -ref.dx : ax < 0 ? -edge + (studio.alignRef === 'bounds' ? ref.hw - ref.dx : 0) : edge - (studio.alignRef === 'bounds' ? ref.hw + ref.dx : 0);
+					const ty = ay === 0 ? -ref.dy : ay < 0 ? -edge + (studio.alignRef === 'bounds' ? ref.hh - ref.dy : 0) : edge - (studio.alignRef === 'bounds' ? ref.hh + ref.dy : 0);
+					dot.classList.toggle('active', Math.abs(p.render.x - tx) < 0.015 && Math.abs(p.render.y - ty) < 0.015);
+				});
+				anchorGrid.append(dot);
 			});
 		});
 
@@ -2052,10 +2149,7 @@
 		const pane = el('div', { className: 'tab-pane' });
 		const loopSlider = el('input', { type: 'range', min: 2, max: 12, step: 1, value: studio.loopSec });
 		const loopOut = el('output', { textContent: studio.loopSec + 's' });
-		loopSlider.addEventListener('input', () => {
-			studio.loopSec = Number(loopSlider.value);
-			loopOut.textContent = studio.loopSec + 's';
-		});
+		wireLocalRange(loopSlider, loopOut, 4, (v) => Math.round(v) + 's', (v) => (studio.loopSec = Math.round(v)));
 
 		pane.append(
 			sec('Kinetic Motion', [
@@ -2124,7 +2218,14 @@
 					btn('Copy <script>', () => copyText(snippet(false), 'Copied <script>')),
 					btn('Copy <particle-fx>', () => copyText(snippet(true), 'Copied <particle-fx>')),
 					btn('Download .HTML', () => downloadText('particle-fx.html', pageHtml(), 'text/html')),
-					btn('Copy Share Link', () => copyText(location.href.split('#')[0] + '#' + encodeURIComponent(JSON.stringify(exportPreset())))),
+					btn('Copy Share Link', () => {
+						const encoded = encodeURIComponent(JSON.stringify(exportPreset()));
+						if (encoded.length > SHARE_HASH_MAX) {
+							note('Preset too large for URL · use Download .HTML or JSON');
+							return;
+						}
+						copyText(location.href.split('#')[0] + '#' + encoded, 'Copied Share Link');
+					}),
 					btn('Copy Preset JSON', () => copyText(JSON.stringify(exportPreset()))),
 					btn('Import JSON', importJson),
 				]),

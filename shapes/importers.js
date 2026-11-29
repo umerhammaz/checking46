@@ -16,28 +16,35 @@ function createShapeImporters() {
 		return v < lo ? lo : v > hi ? hi : v;
 	}
 
-	function encodeCloud(points) {
+	function encodeCloud(points, opts) {
 		if (!points || !points.length) return '';
-		let minX = Infinity;
-		let maxX = -Infinity;
-		let minY = Infinity;
-		let maxY = -Infinity;
-		let minZ = Infinity;
-		let maxZ = -Infinity;
-		for (let i = 0; i < points.length; i++) {
-			const pt = points[i];
-			if (pt[0] < minX) minX = pt[0];
-			if (pt[0] > maxX) maxX = pt[0];
-			if (pt[1] < minY) minY = pt[1];
-			if (pt[1] > maxY) maxY = pt[1];
-			if (pt[2] < minZ) minZ = pt[2];
-			if (pt[2] > maxZ) maxZ = pt[2];
+		const preserve = !!(opts && opts.preserveSpace);
+		let cx = 0;
+		let cy = 0;
+		let cz = 0;
+		let scale = 1;
+		if (!preserve) {
+			let minX = Infinity;
+			let maxX = -Infinity;
+			let minY = Infinity;
+			let maxY = -Infinity;
+			let minZ = Infinity;
+			let maxZ = -Infinity;
+			for (let i = 0; i < points.length; i++) {
+				const pt = points[i];
+				if (pt[0] < minX) minX = pt[0];
+				if (pt[0] > maxX) maxX = pt[0];
+				if (pt[1] < minY) minY = pt[1];
+				if (pt[1] > maxY) maxY = pt[1];
+				if (pt[2] < minZ) minZ = pt[2];
+				if (pt[2] > maxZ) maxZ = pt[2];
+			}
+			cx = (minX + maxX) / 2;
+			cy = (minY + maxY) / 2;
+			cz = (minZ + maxZ) / 2;
+			const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-5);
+			scale = (TARGET_RADIUS * 2) / span;
 		}
-		const cx = (minX + maxX) / 2;
-		const cy = (minY + maxY) / 2;
-		const cz = (minZ + maxZ) / 2;
-		const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-5);
-		const scale = (TARGET_RADIUS * 2) / span;
 		const chunks = new Array(points.length);
 		for (let i = 0; i < points.length; i++) {
 			const pt = points[i];
@@ -109,16 +116,17 @@ function createShapeImporters() {
 		const weight = opts.weight || '700';
 		const font = opts.font || 'system-ui, sans-serif';
 		const tracking = opts.tracking || 0;
-		const size = 120;
+		const size = 96;
 		const lineH = size * (opts.lineHeight || 1.15);
-		const pad = 40;
+		const pad = 28;
 		const c = document.createElement('canvas');
 		const ctx = c.getContext('2d');
 		ctx.font = weight + ' ' + size + 'px ' + font;
 		if ('letterSpacing' in ctx) ctx.letterSpacing = tracking * 0.4 + 'em';
-		const maxW = Math.max(...lines.map((line) => ctx.measureText(line).width + Math.abs(tracking) * size * 0.35 * line.length), size);
-		c.width = Math.min(960, Math.ceil(maxW + pad * 2));
-		c.height = Math.min(720, Math.ceil(lines.length * lineH + pad * 2));
+		const trackPad = Math.max(0, tracking) * size * 0.35;
+		const maxW = Math.max(...lines.map((line) => ctx.measureText(line).width + trackPad * line.length), size);
+		c.width = Math.min(560, Math.ceil(maxW + pad * 2));
+		c.height = Math.min(420, Math.ceil(lines.length * lineH + pad * 2));
 		const fit = Math.min((c.width - pad * 2) / maxW, (c.height - pad * 2) / (lines.length * lineH), 1);
 		ctx.fillStyle = '#000000';
 		ctx.fillRect(0, 0, c.width, c.height);
@@ -151,18 +159,42 @@ function createShapeImporters() {
 		const svg = doc.querySelector('svg');
 		if (!svg) return null;
 		doc.querySelectorAll('script, foreignObject').forEach((n) => n.remove());
+		const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+		const vbW = vb.length === 4 && vb[2] > 0 ? vb[2] : 0;
+		const vbH = vb.length === 4 && vb[3] > 0 ? vb[3] : 0;
 		svg.querySelectorAll('*').forEach((node) => {
 			Array.from(node.attributes).forEach((attr) => {
 				if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
 			});
-			const fill = node.getAttribute('fill');
-			const stroke = node.getAttribute('stroke');
-			if (fill !== 'none') node.setAttribute('fill', '#ffffff');
-			if (stroke && stroke !== 'none') node.setAttribute('stroke', '#ffffff');
+			const tag = node.tagName.toLowerCase();
+			if (tag === 'rect' && vbW && vbH) {
+				const rw = parseFloat(node.getAttribute('width'));
+				const rh = parseFloat(node.getAttribute('height'));
+				const pctW = node.getAttribute('width') === '100%';
+				const pctH = node.getAttribute('height') === '100%';
+				if ((pctW || rw >= vbW * 0.98) && (pctH || rh >= vbH * 0.98) && node.getAttribute('fill') !== 'none') {
+					node.remove();
+					return;
+				}
+			}
+			const style = node.getAttribute('style') || '';
+			const fillNone = node.getAttribute('fill') === 'none' || /fill\s*:\s*none/i.test(style);
+			const hasStroke = (node.getAttribute('stroke') && node.getAttribute('stroke') !== 'none') || /stroke\s*:\s*(?!none)/i.test(style);
+			if (style) {
+				node.setAttribute(
+					'style',
+					style.replace(/(fill|stroke)\s*:\s*([^;]+)/gi, (m, prop, val) => (/none/i.test(val) ? m : prop + ':#ffffff'))
+				);
+			}
+			if (!fillNone) node.setAttribute('fill', '#ffffff');
+			if (hasStroke) node.setAttribute('stroke', '#ffffff');
 		});
 		if (!svg.getAttribute('xmlns')) svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-		if (!svg.getAttribute('width')) svg.setAttribute('width', '512');
-		if (!svg.getAttribute('height')) svg.setAttribute('height', '512');
+		if (!svg.getAttribute('width') || !svg.getAttribute('height')) {
+			const aspect = vbW && vbH ? vbW / vbH : 1;
+			svg.setAttribute('width', String(aspect >= 1 ? 512 : Math.max(64, Math.round(512 * aspect))));
+			svg.setAttribute('height', String(aspect >= 1 ? Math.max(64, Math.round(512 / aspect)) : 512));
+		}
 		return new XMLSerializer().serializeToString(svg);
 	}
 
@@ -223,9 +255,9 @@ function createShapeImporters() {
 			const lum = new Float32Array(w * h);
 			for (let k = 0; k < w * h; k++) {
 				const a = data[k * 4 + 3] / 255;
-				let l = ((LUMA_R * data[k * 4] + LUMA_G * data[k * 4 + 1] + LUMA_B * data[k * 4 + 2]) / 255) * a;
+				let l = (LUMA_R * data[k * 4] + LUMA_G * data[k * 4 + 1] + LUMA_B * data[k * 4 + 2]) / 255;
 				if (opts.invert) l = 1 - l;
-				lum[k] = l;
+				lum[k] = l * a;
 			}
 			const count = Math.max(400, opts.count || 10000);
 			const mode = opts.mode || 'stipple';
@@ -234,7 +266,10 @@ function createShapeImporters() {
 			const pts = [];
 			const s = 2 / Math.max(w, h);
 			if (mode === 'relief') {
-				const step = Math.max(1, Math.sqrt((w * h) / count));
+				let passing = 0;
+				for (let k = 0; k < w * h; k++) if (lum[k] >= thresh) passing++;
+				if (!passing) return '';
+				const step = Math.max(1, Math.sqrt(passing / count));
 				for (let y = 0; y < h; y += step) {
 					for (let x = 0; x < w; x += step) {
 						const ix = Math.min(w - 1, Math.floor(x));
@@ -286,16 +321,20 @@ function createShapeImporters() {
 		});
 	}
 
+	function isFinitePt(pt) {
+		return pt && isFinite(pt[0]) && isFinite(pt[1]) && isFinite(pt[2]);
+	}
+
 	function parseObj(text) {
 		const verts = [];
 		const tris = [];
 		const lines = String(text || '').split(/\r?\n/);
 		for (let i = 0; i < lines.length; i++) {
 			const line = lines[i].trim();
-			if (line.startsWith('v ')) {
+			if (/^v\s+/.test(line)) {
 				const p = line.split(/\s+/);
 				if (p.length >= 4) verts.push([parseFloat(p[1]), parseFloat(p[2]), parseFloat(p[3])]);
-			} else if (line.startsWith('f ')) {
+			} else if (/^f\s+/.test(line)) {
 				const tokens = line.split(/\s+/).slice(1);
 				const idx = tokens
 					.map((tok) => {
@@ -304,38 +343,46 @@ function createShapeImporters() {
 					})
 					.filter((n) => n >= 0 && n < verts.length);
 				for (let k = 1; k + 1 < idx.length; k++) {
-					tris.push([verts[idx[0]], verts[idx[k]], verts[idx[k + 1]]]);
+					const a = verts[idx[0]];
+					const b = verts[idx[k]];
+					const c = verts[idx[k + 1]];
+					if (isFinitePt(a) && isFinitePt(b) && isFinitePt(c)) tris.push([a, b, c]);
 				}
 			}
 		}
-		return { verts, tris };
+		return { verts: verts.filter(isFinitePt), tris };
 	}
 
 	function parseStl(buffer) {
 		const tris = [];
 		const view = new DataView(buffer);
-		const isBinary = buffer.byteLength >= 84 && 84 + view.getUint32(80, true) * 50 === buffer.byteLength;
+		const triCount = buffer.byteLength >= 84 ? view.getUint32(80, true) : 0;
+		const headText = new TextDecoder().decode(buffer.slice(0, Math.min(256, buffer.byteLength)));
+		const looksAscii = /^\s*solid\b/i.test(headText) && /facet\s+normal/i.test(headText);
+		const expectedSize = 84 + triCount * 50;
+		const isBinary = !looksAscii && triCount > 0 && buffer.byteLength >= expectedSize && buffer.byteLength - expectedSize < 512;
 		if (isBinary) {
-			const count = view.getUint32(80, true);
 			let off = 84;
-			for (let i = 0; i < count; i++) {
+			for (let i = 0; i < triCount; i++) {
 				off += 12;
 				const a = [view.getFloat32(off, true), view.getFloat32(off + 4, true), view.getFloat32(off + 8, true)];
 				const b = [view.getFloat32(off + 12, true), view.getFloat32(off + 16, true), view.getFloat32(off + 20, true)];
 				const c = [view.getFloat32(off + 24, true), view.getFloat32(off + 28, true), view.getFloat32(off + 32, true)];
-				tris.push([a, b, c]);
+				if (isFinitePt(a) && isFinitePt(b) && isFinitePt(c)) tris.push([a, b, c]);
 				off += 38;
 			}
 			return { verts: [], tris };
 		}
 		const text = new TextDecoder().decode(buffer);
-		const matches = text.match(/vertex\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)/g) || [];
+		const matches = text.match(/vertex\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)/gi) || [];
 		const verts = matches.map((m) => {
 			const p = m.trim().split(/\s+/);
 			return [parseFloat(p[1]), parseFloat(p[2]), parseFloat(p[3])];
 		});
-		for (let i = 0; i + 2 < verts.length; i += 3) tris.push([verts[i], verts[i + 1], verts[i + 2]]);
-		return { verts, tris };
+		for (let i = 0; i + 2 < verts.length; i += 3) {
+			if (isFinitePt(verts[i]) && isFinitePt(verts[i + 1]) && isFinitePt(verts[i + 2])) tris.push([verts[i], verts[i + 1], verts[i + 2]]);
+		}
+		return { verts: verts.filter(isFinitePt), tris };
 	}
 
 	function sampleTriangles(mesh, count) {
@@ -346,7 +393,7 @@ function createShapeImporters() {
 			for (let i = 0; i < count; i++) pts.push(mesh.verts[i % mesh.verts.length]);
 			return encodeCloud(pts);
 		}
-		const cdf = new Float32Array(tris.length);
+		const cdf = new Float64Array(tris.length);
 		let total = 0;
 		for (let i = 0; i < tris.length; i++) {
 			const [a, b, c] = tris[i];
@@ -359,7 +406,8 @@ function createShapeImporters() {
 			const cx = aby * acz - abz * acy;
 			const cy = abz * acx - abx * acz;
 			const cz = abx * acy - aby * acx;
-			total += 0.5 * Math.hypot(cx, cy, cz);
+			const area = 0.5 * Math.hypot(cx, cy, cz);
+			total += isFinite(area) ? area : 0;
 			cdf[i] = total;
 		}
 		if (total <= 0) return '';
@@ -447,7 +495,7 @@ function createShapeImporters() {
 				pts.push([sx + jx, sy + jy, jz * 2.2]);
 			}
 		}
-		return encodeCloud(pts);
+		return encodeCloud(pts, { preserveSpace: true });
 	}
 
 	return { encodeCloud, fromText, fromSvg, fromImage, fromMeshFile, fromStrokes };
