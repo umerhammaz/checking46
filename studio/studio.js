@@ -4,70 +4,86 @@
 	const COLOR_MODES = ['index', 'radius', 'height', 'angle', 'random'];
 	const QUALITIES = ['potato', 'normal', 'ultra'];
 	const LIGHT_MODES = ['off', 'studio', 'dynamic', 'cursor'];
-	const ASPECTS = ['fill', '16:9', '9:16', '4:3', '3:4', '1:1', '21:9'];
+	const ASPECTS = ['fill', '1:1', '16:9', '9:16', '4:3', '3:4', '21:9'];
 	const SEED_MAX = 1e9;
 	const NOTE_MS = 1500;
 	const STATS_MS = 500;
+	const FRAME_PADDING = 36;
+	const POS_LIMIT = 1.2;
+	const ZOOM_MIN = 0.2;
+	const ZOOM_MAX = 4;
+	const TILT_LIMIT = 1.5;
+	const ORBIT_SENS = 0.008;
+	const WHEEL_SENS = 0.0012;
 	const TWIST_RANGE = 2;
 	const NOISE_MAX = 0.08;
 	const MOD_CHANCE = 0.4;
-	const RANDOM_COLOR_CHANCE = 0.5;
-	const DARK_BG = '#05060b';
-	const LIGHTNESS_RAMP = [0.28, 0.5, 0.68, 0.88];
-	const HUE_SPREAD_MIN = 20;
-	const HUE_SPREAD_MAX = 120;
-	const SAT_MIN = 0.6;
+	const RANDOM_TONE_CHANCE = 0.45;
+	const LUMA_R = 0.299;
+	const LUMA_G = 0.587;
+	const LUMA_B = 0.114;
+	const TONE_STEPS = [0, 0.34, 0.68, 1];
 	const FORMULA_HINT =
 		'Variables: t (0-1 along the particles), u, v (random 0-1), a, b, c (params), i, n. Functions: sin cos tan abs sqrt pow exp log atan2 min max floor. Constants: PI TAU';
 	const COMMENT_LINES = /^[ \t]*\/\/.*$/gm;
 	const DECLARATION = /^\t(?:const|function) ([\w$]+)/;
 
-	// every palette is 4 gradient stops plus the background it was designed for; black ink is the only single-color preset
+	// strictly monochrome palettes: pure black, white, and neutral grays only
 	const PALETTES = {
-		'Ink (black)': { bg: '#ffffff', stops: ['#000000', '#000000', '#000000', '#000000'] },
-		Aurora: { bg: DARK_BG, stops: ['#1b2a9c', '#00c6ff', '#7cffcb', '#f7ffd6'] },
-		Ember: { bg: DARK_BG, stops: ['#4a0d0d', '#ff3d00', '#ffb300', '#fff4c2'] },
-		Ocean: { bg: DARK_BG, stops: ['#031a33', '#0077b6', '#48cae4', '#e0fbfc'] },
-		Neon: { bg: DARK_BG, stops: ['#ff00c8', '#7a00ff', '#00e5ff', '#b8ff00'] },
-		Forest: { bg: DARK_BG, stops: ['#0f3d1e', '#2e8b3a', '#9be564', '#fff3a8'] },
-		Sunset: { bg: DARK_BG, stops: ['#2b1055', '#d53369', '#ff7e5f', '#feb47b'] },
-		Candy: { bg: DARK_BG, stops: ['#ff9a9e', '#fad0c4', '#a18cd1', '#fbc2eb'] },
-		Glacier: { bg: DARK_BG, stops: ['#1d2b64', '#5b86e5', '#a8e6ff', '#ffffff'] },
-		Rainbow: { bg: DARK_BG, stops: ['#ff004c', '#ffd400', '#00e08a', '#3d5afe'] },
+		Silver: { bg: '#000000', stops: ['#383838', '#787878', '#bdbdbd', '#ffffff'] },
+		White: { bg: '#000000', stops: ['#ffffff', '#ffffff', '#ffffff', '#ffffff'] },
+		Noir: { bg: '#000000', stops: ['#1c1c1c', '#4d4d4d', '#9e9e9e', '#f2f2f2'] },
+		Mist: { bg: '#121212', stops: ['#303030', '#6e6e6e', '#b4b4b4', '#ececec'] },
+		Ink: { bg: '#ffffff', stops: ['#000000', '#000000', '#000000', '#000000'] },
+		Paper: { bg: '#ffffff', stops: ['#000000', '#262626', '#545454', '#8e8e8e'] },
+		Graphite: { bg: '#f4f4f4', stops: ['#0d0d0d', '#3a3a3a', '#707070', '#a6a6a6'] },
+		Chalk: { bg: '#e6e6e6', stops: ['#141414', '#484848', '#8a8a8a', '#cccccc'] },
 	};
 
-	// partial presets, merged over the runtime defaults; color.palette is replaced by the palette's stops and bg
+	// partial presets merged over runtime defaults; color.palette expands to monochrome stops and bg
 	const GALLERY = {
 		'Black hole': {
 			shape: 'blackhole',
 			params: { a: 0.3, b: 0.4, c: 0.5 },
 			count: 14000,
 			motion: { swirl: 1.6, spin: 0.15, tilt: 0.45 },
-			color: { mode: 'radius', palette: 'Ember' },
-			light: { mode: 'dynamic', strength: 1, ambient: 0.45 },
+			color: { mode: 'radius', palette: 'Silver' },
+			light: { mode: 'studio', angle: 0.65, height: 0.55, strength: 1.15, ambient: 0.2, rim: 0.7, specular: 0.6 },
 			render: { trail: 0.45 },
+		},
+		'Half eclipse': {
+			shape: 'blackhole',
+			params: { a: 0.25, b: 0.45, c: 0.35 },
+			count: 14000,
+			mods: { cut: 0.5, cutAngle: 0 },
+			motion: { swirl: 1.2, spin: 0.1, tilt: 0.5 },
+			color: { mode: 'radius', palette: 'Noir' },
+			light: { mode: 'studio', angle: 0.75, height: 0.5, strength: 1.2, ambient: 0.18, rim: 0.8, specular: 0.65 },
+			render: { trail: 0.4, zoom: 1.35, x: -0.35, y: 0 },
 		},
 		Galaxy: {
 			shape: 'galaxy',
 			params: { a: 0.4, b: 0.6, c: 0.3 },
 			count: 14000,
-			motion: { swirl: 0.8, spin: 0.1, tilt: 0.9 },
-			color: { mode: 'radius', palette: 'Aurora' },
+			motion: { swirl: 0.8, spin: 0.1, tilt: 0.85 },
+			color: { mode: 'radius', palette: 'Silver' },
+			light: { mode: 'studio', angle: 0.55, height: 0.6, strength: 1.1, ambient: 0.22, rim: 0.55, specular: 0.5 },
 		},
 		Leaf: {
 			shape: 'leaf',
 			params: { a: 0.5, b: 0.6, c: 0.8 },
-			count: 9000,
-			motion: { spin: 0.5, tilt: 0.1 },
-			color: { mode: 'height', palette: 'Forest' },
+			count: 10000,
+			motion: { spin: 0.45, tilt: 0.1 },
+			color: { mode: 'height', palette: 'Silver' },
+			light: { mode: 'studio', angle: 0.7, height: 0.55, strength: 1.15, ambient: 0.2, rim: 0.65, specular: 0.55 },
 		},
 		'Ink leaf': {
 			shape: 'leaf',
 			params: { a: 0.5, b: 0.6, c: 0.8 },
-			count: 9000,
-			motion: { spin: 0.5, tilt: 0.1 },
-			color: { mode: 'height', palette: 'Ink (black)' },
-			light: { mode: 'studio', angle: 0.7, height: 0.5, strength: 1, ambient: 0.15 },
+			count: 10000,
+			motion: { spin: 0.45, tilt: 0.1 },
+			color: { mode: 'height', palette: 'Ink' },
+			light: { mode: 'studio', angle: 0.7, height: 0.55, strength: 1.1, ambient: 0.15, rim: 0.6, specular: 0.5 },
 			render: { trail: 0, size: 1 },
 		},
 		Fern: {
@@ -75,44 +91,51 @@
 			params: { a: 0.4, b: 0.5, c: 0.5 },
 			count: 12000,
 			motion: { spin: 0.3, tilt: 0.05 },
-			color: { mode: 'height', palette: 'Forest' },
+			color: { mode: 'height', palette: 'Paper' },
+			light: { mode: 'studio', angle: 0.6, height: 0.5, strength: 1, ambient: 0.2, rim: 0.45, specular: 0.35 },
+			render: { trail: 0.15 },
 		},
 		Sunflower: {
 			shape: 'phyllotaxis',
 			params: { a: 0.62, b: 0.5, c: 0.15 },
-			count: 9000,
+			count: 10000,
 			motion: { spin: 0.2, tilt: 0.9, pulse: 0.04 },
-			color: { mode: 'radius', palette: 'Ember' },
+			color: { mode: 'radius', palette: 'Noir' },
+			light: { mode: 'studio', angle: 0.6, height: 0.6, strength: 1.15, ambient: 0.2, rim: 0.6, specular: 0.55 },
 		},
 		Attractor: {
 			shape: 'lorenz',
 			params: { a: 0.1, b: 0.3, c: 0.5 },
 			count: 16000,
 			motion: { spin: 0.35, tilt: 0.1 },
-			color: { mode: 'index', palette: 'Neon' },
+			color: { mode: 'index', palette: 'White' },
+			light: { mode: 'studio', angle: 0.5, height: 0.4, strength: 1, ambient: 0.28, rim: 0.6, specular: 0.4 },
 			render: { trail: 0.6 },
 		},
 		Cube: {
 			shape: 'cube',
 			params: { a: 0.6, b: 0, c: 0.5 },
-			count: 8000,
-			motion: { spin: 0.6, tilt: 0.5 },
-			color: { mode: 'index', palette: 'Neon' },
-			light: { mode: 'studio', angle: 0.6, height: 0.5, strength: 1, ambient: 0.3 },
+			count: 9000,
+			motion: { spin: 0.55, tilt: 0.5 },
+			color: { mode: 'index', palette: 'Silver' },
+			light: { mode: 'studio', angle: 0.6, height: 0.55, strength: 1.2, ambient: 0.2, rim: 0.7, specular: 0.65 },
 		},
 		Knot: {
 			shape: 'torusknot',
 			params: { a: 0.33, b: 0.17, c: 0.3 },
-			count: 9000,
-			motion: { spin: 0.5, tilt: 0.3 },
-			color: { mode: 'index', palette: 'Ocean' },
+			count: 10000,
+			motion: { spin: 0.45, tilt: 0.3 },
+			color: { mode: 'index', palette: 'Graphite' },
+			light: { mode: 'studio', angle: 0.65, height: 0.5, strength: 1.15, ambient: 0.2, rim: 0.65, specular: 0.55 },
+			render: { trail: 0.2 },
 		},
 		Mandala: {
 			shape: 'mandala',
 			params: { a: 0.6, b: 0.5, c: 0.4 },
 			count: 12000,
 			motion: { spin: 0.15, tilt: 0.1, pulse: 0.03 },
-			color: { mode: 'radius', palette: 'Neon' },
+			color: { mode: 'radius', palette: 'Noir' },
+			light: { mode: 'studio', angle: 0.5, height: 0.6, strength: 1.15, ambient: 0.2, rim: 0.6, specular: 0.5 },
 		},
 		Torus: {
 			shape: 'formula',
@@ -124,21 +147,32 @@
 			params: { a: 0.5, b: 0.5, c: 0.5 },
 			count: 12000,
 			motion: { spin: 0.3, tilt: 0.6 },
-			color: { mode: 'angle', palette: 'Sunset' },
-			light: { mode: 'cursor', strength: 1.2, ambient: 0.25 },
+			color: { mode: 'angle', palette: 'Silver' },
+			light: { mode: 'cursor', strength: 1.25, ambient: 0.2, rim: 0.6, specular: 0.65 },
 		},
+	};
+
+	// studio-only preview and manipulation settings: intentionally never exported
+	const studio = {
+		aspect: 'fill',
+		tool: 'move',
+		wheelZoom: true,
+		guides: false,
 	};
 
 	const stage = document.getElementById('stage');
 	const panel = document.getElementById('panel');
 	const stats = document.getElementById('stats');
-	const toast = document.createElement('div');
-	toast.className = 'toast';
-	document.body.appendChild(toast);
+	const frame = el('div', { className: 'frame' }, [el('div', { className: 'guides' })]);
+	stage.append(frame);
+	const toast = el('div', { className: 'toast' });
+	document.body.append(toast);
 
 	let paused = false;
 	let noteTimer = 0;
+	let grab = null;
 	const syncers = [];
+	const studioSyncers = [];
 
 	function el(tag, props, children) {
 		const node = Object.assign(document.createElement(tag), props);
@@ -165,18 +199,36 @@
 		return path.split('.').reduce((o, key) => o[key], obj);
 	}
 
+	function clamp(value, min, max) {
+		return Math.max(min, Math.min(max, value));
+	}
+
+	function round2(value) {
+		return Math.round(value * 100) / 100;
+	}
+
 	const rand = (min, max) => min + Math.random() * (max - min);
 	const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
-	function hslToHex(hue, sat, light) {
-		const h = ((hue % 360) + 360) % 360;
-		const a = sat * Math.min(light, 1 - light);
-		const channel = (k) => {
-			const q = (k + h / 30) % 12;
-			const v = light - a * Math.max(-1, Math.min(q - 3, 9 - q, 1));
-			return Math.round(v * 255).toString(16).padStart(2, '0');
-		};
-		return '#' + channel(0) + channel(8) + channel(4);
+	function hexToGray(hex) {
+		const v = parseInt(String(hex).slice(1), 16);
+		if (!isFinite(v)) return 0;
+		return clamp(Math.round(LUMA_R * ((v >> 16) & 255) + LUMA_G * ((v >> 8) & 255) + LUMA_B * (v & 255)), 0, 255);
+	}
+
+	function grayToHex(gray) {
+		const c = clamp(Math.round(gray), 0, 255)
+			.toString(16)
+			.padStart(2, '0');
+		return '#' + c + c + c;
+	}
+
+	function hexToPercent(hex) {
+		return Math.round((hexToGray(hex) / 255) * 100);
+	}
+
+	function percentToHex(pct) {
+		return grayToHex((pct / 100) * 255);
 	}
 
 	function note(text) {
@@ -210,9 +262,22 @@
 		note('Downloaded · ' + sizeOf(text));
 	}
 
+	function sanitizePreset(raw) {
+		const out = FX.clone(raw || {});
+		delete out.move;
+		if (out.render) {
+			delete out.render.aspect;
+			if ('bg' in out.render) out.render.bg = grayToHex(hexToGray(out.render.bg));
+		}
+		if (out.color && Array.isArray(out.color.stops)) {
+			out.color.stops = out.color.stops.map((hex) => grayToHex(hexToGray(hex)));
+		}
+		return out;
+	}
+
 	function fromGallery(item) {
 		const out = FX.clone(item);
-		const palette = PALETTES[out.color.palette];
+		const palette = PALETTES[out.color.palette] || PALETTES.Silver;
 		delete out.color.palette;
 		out.color.stops = palette.stops.slice();
 		out.render = Object.assign({ bg: palette.bg }, out.render);
@@ -221,18 +286,43 @@
 
 	function initialPreset() {
 		try {
-			return JSON.parse(decodeURIComponent(location.hash.slice(1)));
+			return sanitizePreset(JSON.parse(decodeURIComponent(location.hash.slice(1))));
 		} catch (e) {
 			return fromGallery(GALLERY['Black hole']);
 		}
 	}
 
-	const fx = FX.mount(stage, FX.merge({ move: { drag: true, zoom: true, pan: true } }, initialPreset()), { forceMotion: true });
+	// ---------- studio-only preview frame & direct canvas manipulation ----------
+	function aspectOf(name) {
+		const parts = String(name).split(':');
+		const ratio = parts[0] / parts[1];
+		return ratio > 0 && isFinite(ratio) ? ratio : 0;
+	}
+
+	function layoutFrame() {
+		const ratio = aspectOf(studio.aspect);
+		frame.classList.toggle('boxed', ratio > 0);
+		frame.classList.toggle('show-guides', studio.guides);
+		if (!ratio) {
+			frame.style.width = '100%';
+			frame.style.height = '100%';
+			return;
+		}
+		const maxW = Math.max(64, stage.clientWidth - FRAME_PADDING * 2);
+		const maxH = Math.max(64, stage.clientHeight - FRAME_PADDING * 2);
+		let w = maxW;
+		let h = maxH;
+		if (w / h > ratio) w = h * ratio;
+		else h = w / ratio;
+		frame.style.width = Math.round(w) + 'px';
+		frame.style.height = Math.round(h) + 'px';
+	}
+
+	layoutFrame();
+	const fx = FX.mount(frame, initialPreset(), { forceMotion: true });
 
 	function applyPreset(patch) {
-		// the studio's own navigation settings survive preset changes
-		const base = FX.merge(FX.clone(FX.defaults), { move: fx.getPreset().move });
-		fx.set(FX.merge(base, patch));
+		fx.set(FX.merge(FX.clone(FX.defaults), sanitizePreset(patch)));
 		syncUI();
 	}
 
@@ -241,15 +331,99 @@
 		syncUI();
 	}
 
-	function randomPalette() {
-		const hue = rand(0, 360);
-		const spread = rand(HUE_SPREAD_MIN, HUE_SPREAD_MAX) * (Math.random() < 0.5 ? 1 : -1);
-		const sat = rand(SAT_MIN, 1);
-		return { bg: DARK_BG, stops: LIGHTNESS_RAMP.map((light, k) => hslToHex(hue + k * spread, sat, light)) };
+	function randomMonochrome() {
+		const lightBg = Math.random() < 0.35;
+		const bg = lightBg ? Math.round(rand(235, 255)) : Math.round(rand(0, 22));
+		const lo = lightBg ? Math.round(rand(0, 35)) : Math.round(rand(35, 85));
+		const hi = lightBg ? Math.round(rand(115, 175)) : Math.round(rand(220, 255));
+		const stops = TONE_STEPS.map((t) => grayToHex(lo + (hi - lo) * t));
+		return { bg: grayToHex(bg), stops };
 	}
 
-	// ---------- export: only what the preset uses ----------
-	// keep only the values that differ from the runtime defaults
+	function invertTones() {
+		const p = fx.getPreset();
+		fx.set({
+			color: { stops: p.color.stops.map((hex) => grayToHex(255 - hexToGray(hex))) },
+			render: { bg: grayToHex(255 - hexToGray(p.render.bg)) },
+		});
+		syncUI();
+	}
+
+	function setFraming(patch) {
+		fx.set(patch);
+		syncUI();
+	}
+
+	function resetFraming() {
+		setFraming({
+			render: { x: 0, y: 0, zoom: 1 },
+			motion: { yaw: 0, tilt: FX.defaults.motion.tilt },
+			mods: { cut: 0, cutAngle: 0 },
+		});
+	}
+
+	frame.addEventListener('pointerdown', (e) => {
+		if (e.button !== 0 && e.button !== 2) return;
+		const swap = e.button === 2 || e.shiftKey;
+		const mode = swap ? (studio.tool === 'move' ? 'orbit' : 'move') : studio.tool;
+		grab = { x: e.clientX, y: e.clientY, mode };
+		frame.classList.add('dragging');
+		frame.setPointerCapture(e.pointerId);
+	});
+
+	frame.addEventListener('pointermove', (e) => {
+		if (!grab) return;
+		const dx = e.clientX - grab.x;
+		const dy = e.clientY - grab.y;
+		grab.x = e.clientX;
+		grab.y = e.clientY;
+		const p = fx.getPreset();
+		if (grab.mode === 'move') {
+			const w = Math.max(1, frame.clientWidth);
+			const h = Math.max(1, frame.clientHeight);
+			setFraming({
+				render: {
+					x: round2(clamp(p.render.x + dx / w, -POS_LIMIT, POS_LIMIT)),
+					y: round2(clamp(p.render.y + dy / h, -POS_LIMIT, POS_LIMIT)),
+				},
+			});
+		} else {
+			let yaw = p.motion.yaw + dx * ORBIT_SENS;
+			if (yaw > Math.PI) yaw -= Math.PI * 2;
+			else if (yaw < -Math.PI) yaw += Math.PI * 2;
+			setFraming({
+				motion: {
+					yaw: round2(yaw),
+					tilt: round2(clamp(p.motion.tilt + dy * ORBIT_SENS, -TILT_LIMIT, TILT_LIMIT)),
+				},
+			});
+		}
+	});
+
+	function endGrab() {
+		if (!grab) return;
+		grab = null;
+		frame.classList.remove('dragging');
+	}
+
+	frame.addEventListener('pointerup', endGrab);
+	frame.addEventListener('pointercancel', endGrab);
+	frame.addEventListener('contextmenu', (e) => e.preventDefault());
+	frame.addEventListener('dblclick', resetFraming);
+	frame.addEventListener(
+		'wheel',
+		(e) => {
+			if (!studio.wheelZoom) return;
+			e.preventDefault();
+			const next = clamp(fx.getPreset().render.zoom * Math.exp(-e.deltaY * WHEEL_SENS), ZOOM_MIN, ZOOM_MAX);
+			setFraming({ render: { zoom: round2(next) } });
+		},
+		{ passive: false }
+	);
+
+	new ResizeObserver(layoutFrame).observe(stage);
+
+	// ---------- export: only what the scene uses (never studio preview or movement controls) ----------
 	function diff(value, base) {
 		if (value && typeof value === 'object' && !Array.isArray(value)) {
 			const out = {};
@@ -266,6 +440,7 @@
 		const preset = fx.getPreset();
 		if (preset.shape !== 'formula') delete preset.formula;
 		if (preset.light.mode === 'off') delete preset.light;
+		if (!preset.mods.cut) delete preset.mods.cutAngle;
 		return diff(preset, FX.defaults) || {};
 	}
 
@@ -328,7 +503,7 @@
 	}
 
 	function pageHtml() {
-		const bg = fx.getPreset().render.bg;
+		const bg = grayToHex(hexToGray(fx.getPreset().render.bg));
 		return (
 			'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
 			'<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Particle FX</title>\n' +
@@ -353,18 +528,19 @@
 			seed: Math.floor(Math.random() * SEED_MAX),
 			params: { a: Math.random(), b: Math.random(), c: Math.random() },
 			mods: {
-				twist: Math.random() < MOD_CHANCE ? rand(-TWIST_RANGE, TWIST_RANGE) : 0,
-				noise: Math.random() < MOD_CHANCE ? rand(0, NOISE_MAX) : 0,
+				twist: Math.random() < MOD_CHANCE ? round2(rand(-TWIST_RANGE, TWIST_RANGE)) : 0,
+				noise: Math.random() < MOD_CHANCE ? round2(rand(0, NOISE_MAX)) : 0,
 			},
 			color: { mode: pick(COLOR_MODES) },
 		});
-		applyPalette(Math.random() < RANDOM_COLOR_CHANCE ? randomPalette() : pick(Object.values(PALETTES)));
+		applyPalette(Math.random() < RANDOM_TONE_CHANCE ? randomMonochrome() : pick(Object.values(PALETTES)));
 	}
 
 	function togglePause() {
 		paused = !paused;
 		if (paused) fx.pause();
 		else fx.play();
+		syncStudioUI();
 	}
 
 	function toggleFullscreen() {
@@ -374,6 +550,18 @@
 
 	function toggleUi() {
 		document.body.classList.toggle('hide-ui');
+		layoutFrame();
+	}
+
+	function toggleTool() {
+		studio.tool = studio.tool === 'move' ? 'orbit' : 'move';
+		syncStudioUI();
+	}
+
+	function toggleGuides() {
+		studio.guides = !studio.guides;
+		layoutFrame();
+		syncStudioUI();
 	}
 
 	// ---------- controls ----------
@@ -386,11 +574,19 @@
 	const range = (path, label, min, max, step) => ({ path, label, input: { type: 'range', min, max, step } });
 	const select = (path, label, options) => ({ path, label, options });
 	const check = (path, label) => ({ path, label, input: { type: 'checkbox' } });
-	const color = (path, label) => ({ path, label, input: { type: 'color' } });
+	const tone = (path, label) => ({ path, label, tone: true });
 	const number = (path, label) => ({ path, label, input: { type: 'number', step: 1 } });
 	const text = (path, label) => ({ path, label, input: { type: 'text', spellcheck: false, title: FORMULA_HINT } });
 
 	const SECTIONS = {
+		Framing: [
+			range('render.x', 'Pos X', -POS_LIMIT, POS_LIMIT, 0.01),
+			range('render.y', 'Pos Y', -POS_LIMIT, POS_LIMIT, 0.01),
+			range('render.zoom', 'Scale', ZOOM_MIN, ZOOM_MAX, 0.05),
+			range('motion.yaw', 'Yaw', -3.14, 3.14, 0.02),
+			range('mods.cut', 'Half-cut', 0, 0.95, 0.01),
+			range('mods.cutAngle', 'Cut angle', -3.14, 3.14, 0.02),
+		],
 		Shape: [
 			select('shape', 'Shape', shapeGroups),
 			range('params.a', 'Param A', 0, 1, 0.01),
@@ -408,19 +604,19 @@
 		Motion: [
 			range('motion.speed', 'Speed', 0, 3, 0.05),
 			range('motion.spin', 'Spin', -2, 2, 0.05),
-			range('motion.tilt', 'Tilt', -1.5, 1.5, 0.05),
+			range('motion.tilt', 'Tilt', -TILT_LIMIT, TILT_LIMIT, 0.05),
 			range('motion.swirl', 'Swirl', 0, 4, 0.05),
 			range('motion.wave', 'Wave', 0, 0.5, 0.01),
 			range('motion.pulse', 'Pulse', 0, 0.3, 0.01),
 			range('motion.morph', 'Morph speed', 1, 20, 0.5),
 		],
-		Color: [
-			select('color.mode', 'Color by', COLOR_MODES),
-			color('color.stops.0', 'Color 1'),
-			color('color.stops.1', 'Color 2'),
-			color('color.stops.2', 'Color 3'),
-			color('color.stops.3', 'Color 4'),
-			color('render.bg', 'Background'),
+		Tone: [
+			select('color.mode', 'Tone by', COLOR_MODES),
+			tone('color.stops.0', 'Tone 1'),
+			tone('color.stops.1', 'Tone 2'),
+			tone('color.stops.2', 'Tone 3'),
+			tone('color.stops.3', 'Tone 4'),
+			tone('render.bg', 'Background'),
 			check('render.transparent', 'Transparent'),
 		],
 		Light: [
@@ -430,20 +626,38 @@
 			range('light.speed', 'Orbit speed', -3, 3, 0.05),
 			range('light.strength', 'Strength', 0, 2, 0.05),
 			range('light.ambient', 'Ambient', 0, 1, 0.05),
+			range('light.rim', 'Rim light', 0, 1.5, 0.05),
+			range('light.specular', 'Specular', 0, 1.5, 0.05),
 		],
-		Move: [check('move.drag', 'Drag orbit'), check('move.zoom', 'Wheel zoom'), check('move.pan', 'Pan (R-drag)')],
 		Render: [
-			select('render.aspect', 'Aspect', ASPECTS),
 			select('render.quality', 'Quality', QUALITIES),
 			check('render.auto', 'Auto-adapt'),
 			check('render.smooth', 'Smooth dots'),
 			range('render.trail', 'Trails', 0, 0.95, 0.01),
 			range('render.size', 'Point size', 1, 3, 1),
-			range('render.zoom', 'Zoom', 0.5, 2, 0.05),
 		],
 	};
 
 	function addControl(spec) {
+		if (spec.tone) {
+			const swatch = el('span', { className: 'swatch' });
+			const input = el('input', { type: 'range', min: 0, max: 100, step: 1 });
+			const out = el('output');
+			input.addEventListener('input', () => {
+				const pct = Number(input.value);
+				const hex = percentToHex(pct);
+				swatch.style.background = hex;
+				out.textContent = pct + '%';
+				fx.set(nest(spec.path, hex));
+			});
+			syncers.push((preset) => {
+				const pct = hexToPercent(get(preset, spec.path));
+				input.value = pct;
+				swatch.style.background = percentToHex(pct);
+				out.textContent = pct + '%';
+			});
+			return el('label', { className: 'row tone-row' }, [el('span', { textContent: spec.label }), swatch, input, out]);
+		}
 		const type = spec.input && spec.input.type;
 		const isCheck = type === 'checkbox';
 		const isRange = type === 'range';
@@ -479,36 +693,98 @@
 		syncers.forEach((sync) => sync(preset));
 	}
 
-	function section(title, children) {
-		return el('details', { open: true }, [el('summary', { textContent: title }), ...children]);
+	function syncStudioUI() {
+		studioSyncers.forEach((sync) => sync());
+	}
+
+	function section(title, children, open) {
+		return el('details', { open: open !== false }, [el('summary', { textContent: title }), ...children]);
+	}
+
+	function buildCanvasSection() {
+		const aspectSelect = el('select');
+		ASPECTS.forEach((name) => aspectSelect.append(el('option', { value: name, textContent: name })));
+		aspectSelect.value = studio.aspect;
+		aspectSelect.addEventListener('input', () => {
+			studio.aspect = aspectSelect.value;
+			layoutFrame();
+		});
+
+		const moveBtn = btn('Move (M)', () => {
+			studio.tool = 'move';
+			syncStudioUI();
+		});
+		const orbitBtn = btn('Orbit (M)', () => {
+			studio.tool = 'orbit';
+			syncStudioUI();
+		});
+		const guidesBtn = btn('Guides (G)', toggleGuides);
+		const wheelCheck = el('input', { type: 'checkbox', checked: studio.wheelZoom });
+		wheelCheck.addEventListener('input', () => {
+			studio.wheelZoom = wheelCheck.checked;
+		});
+
+		studioSyncers.push(() => {
+			moveBtn.classList.toggle('active', studio.tool === 'move');
+			orbitBtn.classList.toggle('active', studio.tool === 'orbit');
+			guidesBtn.classList.toggle('active', studio.guides);
+		});
+
+		return section('Canvas · Studio only', [
+			el('p', { className: 'hint', textContent: 'Preview frame & drag tool are never exported. Shift or R-drag swaps Move/Orbit.' }),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Aspect' }), aspectSelect, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Wheel zoom' }), wheelCheck, el('output')]),
+			el('div', { className: 'btns btns-3' }, [moveBtn, orbitBtn, guidesBtn]),
+		]);
+	}
+
+	function buildFramingExtras() {
+		return el('div', { className: 'btns btns-3' }, [
+			btn('Left 1⁄2', () => setFraming({ render: { x: -0.5, y: 0 } })),
+			btn('Center', () => setFraming({ render: { x: 0, y: 0 } })),
+			btn('Right 1⁄2', () => setFraming({ render: { x: 0.5, y: 0 } })),
+			btn('Top 1⁄2', () => setFraming({ render: { x: 0, y: -0.5 } })),
+			btn('Bottom 1⁄2', () => setFraming({ render: { x: 0, y: 0.5 } })),
+			btn('Half slice', () => setFraming({ mods: { cut: fx.getPreset().mods.cut ? 0 : 0.5 } })),
+			btn('Reset frame', resetFraming),
+		]);
 	}
 
 	function buildPanel() {
 		panel.append(el('h1', { textContent: 'Particle Studio' }));
+		const pauseBtn = btn('Pause (Space)', togglePause);
+		studioSyncers.push(() => pauseBtn.classList.toggle('active', paused));
+
 		panel.append(
 			section('Studio', [
 				el('div', { className: 'btns' }, [
 					btn('Randomize (R)', randomize),
-					btn('Pause (Space)', togglePause),
+					pauseBtn,
 					btn('Fullscreen (F)', toggleFullscreen),
 					btn('Hide UI (H)', toggleUi),
 				]),
 			])
 		);
+		panel.append(buildCanvasSection());
 		panel.append(
 			section('Gallery', [
 				el('div', { className: 'btns' }, Object.keys(GALLERY).map((name) => btn(name, () => applyPreset(fromGallery(GALLERY[name]))))),
 			])
 		);
 		panel.append(
-			section('Palettes', [
+			section('Monochrome', [
 				el('div', { className: 'btns' }, [
 					...Object.keys(PALETTES).map((name) => btn(name, () => applyPalette(PALETTES[name]))),
-					btn('Random colors', () => applyPalette(randomPalette())),
+					btn('Random tones', () => applyPalette(randomMonochrome())),
+					btn('Invert B/W', invertTones),
 				]),
 			])
 		);
-		Object.keys(SECTIONS).forEach((name) => panel.append(section(name, SECTIONS[name].map(addControl))));
+		Object.keys(SECTIONS).forEach((name) => {
+			const children = SECTIONS[name].map(addControl);
+			if (name === 'Framing') children.push(buildFramingExtras());
+			panel.append(section(name, children, name !== 'Formula'));
+		});
 		panel.append(
 			section('Export', [
 				el('div', { className: 'btns' }, [
@@ -522,9 +798,10 @@
 			])
 		);
 		syncUI();
+		syncStudioUI();
 	}
 
-	const HOTKEYS = { r: randomize, ' ': togglePause, f: toggleFullscreen, h: toggleUi };
+	const HOTKEYS = { r: randomize, ' ': togglePause, f: toggleFullscreen, h: toggleUi, m: toggleTool, g: toggleGuides };
 	document.addEventListener('keydown', (e) => {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		if (e.target.matches('select, textarea, input[type=number], input[type=text]')) return;
@@ -536,7 +813,8 @@
 
 	setInterval(() => {
 		const s = fx.stats();
-		stats.textContent = Math.round(s.fps) + ' fps · ' + s.n + ' particles · ' + s.w + '×' + s.h;
+		const aspectTag = studio.aspect === 'fill' ? '' : ' · ' + studio.aspect;
+		stats.textContent = Math.round(s.fps) + ' fps · ' + s.n + ' pts' + aspectTag + ' · ' + s.w + '×' + s.h;
 	}, STATS_MS);
 
 	buildPanel();
