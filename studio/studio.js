@@ -1,6 +1,24 @@
 (function () {
 	const FX = createParticleFX(createShapes());
-	const IMPORTERS = createShapeImporters();
+	let IMPORTERS =
+		typeof createShapeImporters === 'function'
+			? createShapeImporters()
+			: {
+					encodeCloud: () => '',
+					fromText: () => '',
+					fromSvg: () => Promise.resolve(''),
+					fromImage: () => Promise.resolve(''),
+					fromMeshFile: () => Promise.resolve(''),
+					fromStrokes: () => '',
+			  };
+	if (typeof createShapeImporters !== 'function') {
+		const impScript = document.createElement('script');
+		impScript.src = 'shapes/importers.js?v=1.04';
+		impScript.onload = () => {
+			if (typeof createShapeImporters === 'function') IMPORTERS = createShapeImporters();
+		};
+		document.head.appendChild(impScript);
+	}
 
 	const COLOR_MODES = ['index', 'radius', 'height', 'angle', 'random'];
 	const QUALITIES = ['potato', 'normal', 'ultra'];
@@ -191,7 +209,6 @@
 		alignB: '<path d="M3 20h18M7 6h3v10H7zM14 9h3v7h-3z"/>',
 	};
 
-	// Studio-only state: strictly never exported
 	const studio = {
 		aspect: 'fill',
 		tool: 'move',
@@ -250,7 +267,6 @@
 	const sourcePanes = {};
 	const sourceBtns = {};
 
-	// Undo / Redo stack
 	let history = [];
 	let histIdx = -1;
 	let histDebounce = 0;
@@ -277,7 +293,7 @@
 	}
 
 	function iconBtn(name, title, onClick, cls) {
-		const b = el('button', {
+		return el('button', {
 			className: cls || 'rail-btn',
 			title,
 			innerHTML: iconSvg(name),
@@ -286,7 +302,6 @@
 				onClick();
 			},
 		});
-		return b;
 	}
 
 	function nest(path, value) {
@@ -508,7 +523,6 @@
 		note('Framing reset');
 	}
 
-	// ---------- Dual-reference alignment & smart magnetic snapping ----------
 	function getRefOffset() {
 		const p = fx.getPreset();
 		if (studio.alignRef !== 'bounds') return { dx: 0, dy: 0, hw: 0, hh: 0 };
@@ -616,7 +630,6 @@
 		if (autoFade) hudTimer = setTimeout(() => coordHud.classList.remove('show'), HUD_MS);
 	}
 
-	// ---------- SVG Smart Guides, Bounds Box, Light Gizmo & Slice Line ----------
 	function renderOverlay() {
 		const parts = [];
 		const line = (x1, y1, x2, y2, stroke, op, dash, sw) =>
@@ -671,7 +684,6 @@
 			}
 		}
 
-		// Active magnetic snap hairlines
 		if (activeSnap.x !== null) {
 			const px = (activeSnap.x + 0.5) * 1000;
 			parts.push(line(px, 0, px, 1000, '#ffffff', 0.82, activeSnap.x === 0 ? '' : '4 3', 1.2));
@@ -684,7 +696,6 @@
 			parts.push('<polygon points="500,486 514,500 500,514 486,500" fill="none" stroke="#ffffff" stroke-opacity="0.95" stroke-width="1.4" vector-effect="non-scaling-stroke"/>');
 		}
 
-		// On-Canvas Light Gizmo
 		if (studio.tool === 'light') {
 			const L = fx.getPreset().light;
 			const gx = clamp(500 + (L.angle / Math.PI) * 380, 50, 950);
@@ -694,7 +705,6 @@
 			parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="4" fill="#ffffff"/>');
 		}
 
-		// Slice preview line
 		if (activeSnap.slice) {
 			const sl = activeSnap.slice;
 			parts.push(line(sl.x1, sl.y1, sl.x2, sl.y2, '#ffffff', 0.85, '6 4', 1.3));
@@ -703,7 +713,6 @@
 		snapSvg.innerHTML = parts.join('');
 	}
 
-	// ---------- Freehand Canvas Draw & Sculpt ----------
 	function renderDrawPreview() {
 		drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
 		if (studio.tool !== 'draw' || !strokes.length) return;
@@ -757,7 +766,6 @@
 		note('Sculpt baked · ' + sizeOf(cloud));
 	}
 
-	// ---------- Pointer Interactions on Canvas ----------
 	frame.addEventListener('pointerdown', (e) => {
 		if (e.button !== 0 && e.button !== 2) return;
 		const rect = frame.getBoundingClientRect();
@@ -894,7 +902,6 @@
 		{ passive: false }
 	);
 
-	// ---------- Drag-and-Drop File Ingestion ----------
 	stage.addEventListener('dragover', (e) => {
 		e.preventDefault();
 		stage.classList.add('stage-drop');
@@ -956,7 +963,6 @@
 		} else note('No bright pixels above threshold');
 	}
 
-	// ---------- 60fps Arrow-Key Spatial Control Engine ----------
 	const ARROW_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 	const heldKeys = new Set();
 	const keyTimes = new Map();
@@ -1107,9 +1113,6 @@
 			toggleModal(false);
 			return;
 		}
-		if (lower === 'w' || lower === 's') {
-			if (lower === 's' && e.shiftKey) return;
-		}
 		const HOTKEYS = {
 			r: randomize,
 			' ': togglePause,
@@ -1148,7 +1151,6 @@
 		keyTimes.clear();
 	});
 
-	// ---------- Export Suite (Code + PNG + SVG + WebM + Local Projects) ----------
 	function diff(value, base) {
 		if (value && typeof value === 'object' && !Array.isArray(value)) {
 			const out = {};
@@ -1299,7 +1301,6 @@
 		} catch (e) {}
 	}
 
-	// ---------- Studio Actions ----------
 	function randomize() {
 		const shapeList = Object.keys(FX.shapes).filter((k) => k !== 'formula' && k !== 'sdf' && k !== 'cloud');
 		const palette = Math.random() < 0.45 ? randomMonochrome() : pick(Object.values(PALETTES));
@@ -1381,7 +1382,6 @@
 		});
 	}
 
-	// ---------- Shortcut Modal ----------
 	const modalBackdrop = el('div', {
 		className: 'modal-backdrop',
 		onclick(e) {
@@ -1425,7 +1425,6 @@
 		modalBackdrop.classList.toggle('show', !!show);
 	}
 
-	// ---------- Tactile Control Builders (dblclick reset + scrubbable outputs) ----------
 	const shapeGroups = {};
 	Object.keys(FX.shapes).forEach((name) => {
 		const group = FX.shapes[name].group;
@@ -1548,7 +1547,6 @@
 		studioSyncers.forEach((sync) => sync());
 	}
 
-	// ---------- Build Top Bar & Left Tool Rail ----------
 	function buildTopbar() {
 		const aspectPills = el('div', { className: 'pill-group' });
 		ASPECTS.forEach((name) => {
@@ -1572,7 +1570,7 @@
 		});
 
 		topbar.append(
-			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.01' })]),
+			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.04' })]),
 			aspectPills,
 			el('div', { className: 'top-group' }, [
 				undoBtn,
@@ -1615,7 +1613,6 @@
 		rail.append(guidesB, snapB, centerB, boundsB, el('div', { className: 'rail-sep' }), hideB);
 	}
 
-	// ---------- Build Right Inspector Tabs ----------
 	function buildCreateTab() {
 		const pane = el('div', { className: 'tab-pane' });
 		const srcNav = el('div', { className: 'source-tabs' });
@@ -1636,7 +1633,6 @@
 			cloudStatus.textContent = p.cloud ? 'Baked cloud: ' + Math.floor(p.cloud.length / 6) + ' pts · ' + sizeOf(p.cloud) : 'No custom cloud baked yet';
 		});
 
-		// 1. Library
 		const libPane = el('div', {}, [
 			addControl(select('shape', 'Shape', shapeGroups)),
 			addControl(range('params.a', 'Param A', 0, 1, 0.01)),
@@ -1647,7 +1643,6 @@
 			el('div', { className: 'btns' }, [btn('Randomize (R)', randomize), btn('Reset Shape', () => updateScene({ params: { a: 0.5, b: 0.5, c: 0.5 } }, true))]),
 		]);
 
-		// 2. SVG Engine
 		const svgArea = el('textarea', { placeholder: 'Paste <svg>...</svg> markup or drop .svg on canvas' });
 		const svgMode = el('select');
 		['fill', 'outline'].forEach((m) => svgMode.append(el('option', { value: m, textContent: m })));
@@ -1682,7 +1677,6 @@
 			svgFile,
 		]);
 
-		// 3. 3D Typography Engine
 		const textArea = el('textarea', { value: studio.textOpts.text });
 		const fontSel = el('select');
 		['system-ui, sans-serif', 'Georgia, serif', 'ui-monospace, monospace', 'Impact, sans-serif'].forEach((f) => fontSel.append(el('option', { value: f, textContent: f.split(',')[0] })));
@@ -1721,7 +1715,6 @@
 			el('div', { className: 'btns' }, [btn('Generate 3D Type', buildText, { className: 'primary' }), btn('Center', () => alignAction('both', 'center'))]),
 		]);
 
-		// 4. Image / Depth-Map Engine
 		const imgFile = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
 		imgFile.addEventListener('change', () => {
 			if (imgFile.files[0]) ingestFile(imgFile.files[0]);
@@ -1753,7 +1746,6 @@
 			imgFile,
 		]);
 
-		// 5. 3D Mesh (.obj / .stl)
 		const meshFile = el('input', { type: 'file', accept: '.obj,.stl', style: 'display:none' });
 		meshFile.addEventListener('change', () => {
 			if (meshFile.files[0]) ingestFile(meshFile.files[0]);
@@ -1764,7 +1756,6 @@
 			meshFile,
 		]);
 
-		// 6. Freehand Draw & Lathe Sculpt
 		const symSel = el('select');
 		[1, 2, 4, 6, 8].forEach((n) => symSel.append(el('option', { value: n, textContent: n === 1 ? 'None' : n === 2 ? 'Mirror 2×' : 'Mandala ' + n + '×' })));
 		symSel.addEventListener('input', () => {
@@ -1803,14 +1794,12 @@
 			]),
 		]);
 
-		// 7. Formula v2 Lab
 		const fxIn = el('input', { type: 'text', spellcheck: false });
 		const fyIn = el('input', { type: 'text', spellcheck: false });
 		const fzIn = el('input', { type: 'text', spellcheck: false });
-		const fErr = el('div', { className: 'status-line' });
+		const fErr = el('div', { className: 'status-line', textContent: 'Helpers: clamp mix fract mod smoothstep hash noise3 hypot sign PI TAU' });
 		const applyFormula = () => {
 			updateScene({ shape: 'formula', formula: { x: fxIn.value, y: fyIn.value, z: fzIn.value } }, false);
-			fErr.textContent = 'Helpers: clamp mix fract mod smoothstep hash noise3 hypot sign PI TAU';
 		};
 		[fxIn, fyIn, fzIn].forEach((inp) => inp.addEventListener('input', applyFormula));
 		syncers.push((p) => {
@@ -1832,7 +1821,6 @@
 			),
 		]);
 
-		// 8. Implicit SDF Sculptor
 		const sdfArea = el('textarea', { spellcheck: false });
 		sdfArea.addEventListener('input', () => updateScene({ shape: 'sdf', sdf: sdfArea.value }, false));
 		syncers.push((p) => {
@@ -1897,7 +1885,6 @@
 	function buildArrangeTab() {
 		const pane = el('div', { className: 'tab-pane' });
 
-		// Dual-reference toggle
 		const refBounds = btn('Visual Bounds', () => {
 			studio.alignRef = 'bounds';
 			syncStudioUI();
@@ -1911,7 +1898,6 @@
 			refOrigin.classList.toggle('active', studio.alignRef === 'origin');
 		});
 
-		// 6 primary alignment actions
 		const alignBar = el('div', { className: 'btns btns-6 align-bar' }, [
 			iconBtn('alignL', 'Align Left', () => alignAction('x', 'left'), ''),
 			iconBtn('alignCH', 'Center Horizontal', () => alignAction('x', 'center'), ''),
@@ -1921,7 +1907,6 @@
 			iconBtn('alignB', 'Align Bottom', () => alignAction('y', 'bottom'), ''),
 		]);
 
-		// 3x3 Half-Cut & Corner Anchor Matrix
 		const anchorGrid = el('div', { className: 'anchor-grid' });
 		[-1, 0, 1].forEach((ay) => {
 			[-1, 0, 1].forEach((ax) => {
@@ -1938,7 +1923,6 @@
 			});
 		});
 
-		// Guide mode & safe margin selectors
 		const guideSel = el('select');
 		GUIDE_MODES.forEach((m) => guideSel.append(el('option', { value: m, textContent: m })));
 		guideSel.addEventListener('input', () => {
