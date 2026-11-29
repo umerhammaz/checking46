@@ -21,7 +21,7 @@ function createParticleFX(SHAPES) {
 	const CAM_DIST = 3.4;
 	const MIN_DEPTH = 0.2;
 	const BASE_SCALE = 0.42;
-	const SHADE_SHIFT = 6;
+	const SHADE_SHIFT = 7;
 	const SHADE_LEVELS = 1 << SHADE_SHIFT;
 	const SHADE_MAX = SHADE_LEVELS - 1;
 	const DEPTH_RANGE = 0.35;
@@ -45,25 +45,55 @@ function createParticleFX(SHAPES) {
 	const LINK_SAMPLE = 280;
 	const LINK_SPAN = 0.16;
 
-	// lighting: directions are in view space (+x right, +y up, +z toward the viewer)
-	const MAX_LIGHTS = 2;
-	const KEY_WRAP = 0.35;
-	const INV_KEY_WRAP = 1 / (1 + KEY_WRAP);
-	const FILL_AZ = -2.1;
-	const FILL_EL = -0.15;
-	const FILL_WEIGHT = 0.32;
-	const FILL_WRAP = 0.65;
-	const INV_FILL_WRAP = 1 / (1 + FILL_WRAP);
-	const RIM_AZ = Math.PI * 0.85;
-	const RIM_EL = 0.45;
-	const RIM_BIAS = 0.35;
-	const INV_RIM_BIAS = 1 / (1 + RIM_BIAS);
-	const RIM_SUBTLE = 0.5;
-	const SPEC_GAIN = 0.75;
-	const TONE_WHITE = 0.65;
-	const DYNAMIC_BOB = 0.35;
-	const BOB_RATE = 0.7;
+	// hybrid lighting: octahedral normal cache + bitmask-gated spatial emitters + zero-eval RPN shader
+	const MAX_EMITTERS = 16;
+	const MAX_LFOS = 8;
+	const OCT_SIZE = 48;
+	const OCT_TEXELS = OCT_SIZE * OCT_SIZE;
+	const DENS_N = 24;
+	const DENS_CELLS = DENS_N * DENS_N * DENS_N;
 	const LIGHT_EASE = 8;
+	const FLAG_SPATIAL = 1;
+	const FLAG_GOBO = 2;
+	const FLAG_BLOOM = 4;
+	const FLAG_EXPR_SPATIAL = 8;
+	const FLAG_FOG = 16;
+	const EMITTER_TYPES = ['dir', 'point', 'spot', 'strip', 'ring', 'scan'];
+	const LIGHT_MOTIONS = ['static', 'orbit', 'lissajous', 'pendulum', 'helix', 'scan', 'drift', 'cursor'];
+	const DIFFUSE_MODELS = ['wrap', 'lambert', 'oren', 'minnaert', 'toon'];
+	const TONE_MAPS = ['aces', 'reinhard', 'linear', 'highkey', 'chiaroscuro', 'solarize'];
+	const NORMAL_MODES = ['auto', 'density', 'radial', 'dome', 'cylindrical', 'planar'];
+	const GOBO_TYPES = ['off', 'venetian', 'spokes', 'ripples', 'grid', 'moire', 'caustics'];
+	const LFO_WAVES = ['sine', 'tri', 'saw', 'rsaw', 'square', 'flicker', 'heartbeat', 'lightning'];
+	const LFO_TARGETS = ['exposure', 'yaw', 'rim', 'specular', 'sky', 'solarize', 'goboPhase', 'keyInt', 'keyEl', 'scanOff', 'allInt'];
+	const EMITTER_DEFAULT = {
+		type: 'dir',
+		on: true,
+		solo: false,
+		az: 0.6,
+		el: 0.5,
+		x: 0.8,
+		y: 0.8,
+		z: 1.4,
+		intensity: 1,
+		wrap: 0.35,
+		spec: 1,
+		radius: 2.2,
+		cone: 0.6,
+		soft: 0.35,
+		span: 0.8,
+		thick: 0.18,
+		motion: 'static',
+		rate: 0.2,
+		rateY: 0.35,
+		amp: 0.45,
+		ampY: 0.3,
+		phase: 0,
+	};
+	const LFO_DEFAULT = { target: 'exposure', wave: 'sine', rate: 0.25, depth: 0.35, phase: 0 };
+	const RPN_MAX_CHARS = 256;
+	const RPN_MAX_OPS = 64;
+	const RPN_STACK_SIZE = 16;
 
 	// motion
 	const SCATTER = 2.2;
@@ -107,7 +137,44 @@ function createParticleFX(SHAPES) {
 		mods: { twist: 0, noise: 0, mirror: false, cut: 0, cutAngle: 0, bend: 0, taper: 0, spherize: 0, curl: 0, radial: 1, hollow: 0, voxel: 0 },
 		motion: { speed: 1, spin: 0.25, yaw: 0, tilt: 0.35, swirl: 0, wave: 0, pulse: 0, morph: 6 },
 		color: { mode: 'index', stops: ['#383838', '#787878', '#bdbdbd', '#ffffff'] },
-		light: { mode: 'off', angle: 0.6, height: 0.5, speed: 0.5, strength: 1, ambient: 0.25, rim: 0.55, specular: 0.45 },
+		light: {
+			on: false,
+			exposure: 1,
+			yaw: 0,
+			pitch: 0,
+			speed: 1,
+			paused: false,
+			loopSec: 0,
+			diffuse: 'wrap',
+			roughness: 0.45,
+			toonSteps: 4,
+			toonSoft: 0.15,
+			specPower: 14,
+			specular: 0.45,
+			aniso: 0,
+			rim: 0.55,
+			rimPower: 2.2,
+			rimInvert: false,
+			sss: 0,
+			sky: 0.25,
+			ground: 0.14,
+			horizon: 0,
+			fog: 0,
+			fogInvert: false,
+			normalMode: 'auto',
+			normalJitter: 0,
+			toneMap: 'aces',
+			solarize: 0.72,
+			bloomThresh: 0.92,
+			bloomBoost: 0,
+			gobo: { type: 'off', scale: 4, angle: 0, sharp: 0.5, speed: 0.35, phase: 0, strength: 0.7 },
+			expr: '',
+			rig: [
+				{ type: 'dir', on: true, solo: false, az: 0.6, el: 0.5, x: 0.8, y: 0.8, z: 1.4, intensity: 1, wrap: 0.35, spec: 1, radius: 2.2, cone: 0.6, soft: 0.35, span: 0.8, thick: 0.18, motion: 'static', rate: 0.2, rateY: 0.35, amp: 0.45, ampY: 0.3, phase: 0 },
+				{ type: 'dir', on: true, solo: false, az: -1.5, el: 0.35, x: -1.1, y: 0.3, z: 1.0, intensity: 0.35, wrap: 0.65, spec: 0.25, radius: 2.4, cone: 0.65, soft: 0.4, span: 0.8, thick: 0.18, motion: 'static', rate: 0.2, rateY: 0.35, amp: 0.3, ampY: 0.25, phase: 1.2 },
+			],
+			lfos: [],
+		},
 		render: { bg: '#000000', transparent: false, trail: 0.35, size: 2, zoom: 1, x: 0, y: 0, z: 0, smooth: true, style: 'soft', contrast: 1, gamma: 1, grain: 0, dof: 0, focus: 0, links: 0, quality: 'normal', auto: true },
 	};
 
@@ -120,18 +187,441 @@ function createParticleFX(SHAPES) {
 	}
 
 	function merge(dst, src) {
+		if (!src || typeof src !== 'object') return dst;
 		for (const key in src) {
+			if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+			if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
 			const value = src[key];
 			if (Array.isArray(value)) {
-				dst[key] = value.slice();
+				dst[key] = value.map((item) => (item && typeof item === 'object' ? merge({}, item) : item));
 			} else if (value && typeof value === 'object') {
-				if (!dst[key] || typeof dst[key] !== 'object') dst[key] = {};
+				if (!dst[key] || typeof dst[key] !== 'object' || Array.isArray(dst[key])) dst[key] = {};
 				merge(dst[key], value);
 			} else {
 				dst[key] = value;
 			}
 		}
 		return dst;
+	}
+
+	function fin(v, def, lo, hi) {
+		const n = typeof v === 'number' ? v : Number(v);
+		if (!isFinite(n)) return def;
+		return n < lo ? lo : n > hi ? hi : n;
+	}
+
+	function pickEnum(v, list, def) {
+		return list.includes(v) ? v : def;
+	}
+
+	function sanitizeEmitter(raw) {
+		const r = raw && typeof raw === 'object' ? raw : {};
+		return {
+			type: pickEnum(r.type, EMITTER_TYPES, EMITTER_DEFAULT.type),
+			on: r.on !== false,
+			solo: !!r.solo,
+			az: fin(r.az, EMITTER_DEFAULT.az, -TAU, TAU),
+			el: fin(r.el, EMITTER_DEFAULT.el, -1, 1),
+			x: fin(r.x, EMITTER_DEFAULT.x, -3, 3),
+			y: fin(r.y, EMITTER_DEFAULT.y, -3, 3),
+			z: fin(r.z, EMITTER_DEFAULT.z, -3, 3),
+			intensity: fin(r.intensity, EMITTER_DEFAULT.intensity, -3, 4),
+			wrap: fin(r.wrap, EMITTER_DEFAULT.wrap, 0, 1),
+			spec: fin(r.spec, EMITTER_DEFAULT.spec, 0, 2),
+			radius: fin(r.radius, EMITTER_DEFAULT.radius, 0.2, 6),
+			cone: fin(r.cone, EMITTER_DEFAULT.cone, 0.08, 1.5),
+			soft: fin(r.soft, EMITTER_DEFAULT.soft, 0.02, 1),
+			span: fin(r.span, EMITTER_DEFAULT.span, 0.1, 2.5),
+			thick: fin(r.thick, EMITTER_DEFAULT.thick, 0.02, 1.2),
+			motion: pickEnum(r.motion, LIGHT_MOTIONS, EMITTER_DEFAULT.motion),
+			rate: fin(r.rate, EMITTER_DEFAULT.rate, -4, 4),
+			rateY: fin(r.rateY, EMITTER_DEFAULT.rateY, -4, 4),
+			amp: fin(r.amp, EMITTER_DEFAULT.amp, 0, 3.14),
+			ampY: fin(r.ampY, EMITTER_DEFAULT.ampY, 0, 1.5),
+			phase: fin(r.phase, EMITTER_DEFAULT.phase, -TAU, TAU),
+		};
+	}
+
+	function sanitizeLight(L, rawPatch) {
+		if (rawPatch && typeof rawPatch === 'object' && 'mode' in rawPatch) {
+			const mode = rawPatch.mode;
+			L.on = mode !== 'off';
+			const az = fin(rawPatch.angle, 0.6, -TAU, TAU);
+			const el = fin(rawPatch.height, 0.5, -1, 1);
+			const str = fin(rawPatch.strength, 1, 0, 4);
+			const amb = fin(rawPatch.ambient, 0.25, 0, 1);
+			const spd = fin(rawPatch.speed, 0.5, -6, 6) / TAU;
+			const mot = mode === 'dynamic' ? 'orbit' : mode === 'cursor' ? 'cursor' : 'static';
+			L.sky = amb;
+			L.ground = amb * 0.65;
+			if ('rim' in rawPatch) L.rim = fin(rawPatch.rim, 0.55, 0, 3);
+			if ('specular' in rawPatch) L.specular = fin(rawPatch.specular, 0.45, 0, 3);
+			L.rig = [
+				sanitizeEmitter({ type: 'dir', az, el, intensity: str, wrap: 0.35, spec: 1, motion: mot, rate: spd, ampY: 0.22 }),
+				sanitizeEmitter({ type: 'dir', az: az - 2.1, el: Math.max(-1, el - 0.1), intensity: str * 0.32, wrap: 0.65, spec: 0.25, motion: mot, rate: spd, ampY: 0.15 }),
+			];
+			delete L.mode;
+			delete L.angle;
+			delete L.height;
+			delete L.strength;
+			delete L.ambient;
+		}
+		L.on = !!L.on;
+		L.exposure = fin(L.exposure, 1, 0.1, 3);
+		L.yaw = fin(L.yaw, 0, -TAU, TAU);
+		L.pitch = fin(L.pitch, 0, -1.5, 1.5);
+		L.speed = fin(L.speed, 1, 0, 4);
+		L.paused = !!L.paused;
+		L.loopSec = fin(L.loopSec, 0, 0, 30);
+		L.diffuse = pickEnum(L.diffuse, DIFFUSE_MODELS, 'wrap');
+		L.roughness = fin(L.roughness, 0.45, 0, 1);
+		L.toonSteps = Math.round(fin(L.toonSteps, 4, 2, 12));
+		L.toonSoft = fin(L.toonSoft, 0.15, 0.01, 0.5);
+		L.specPower = fin(L.specPower, 14, 2, 96);
+		L.specular = fin(L.specular, 0.45, 0, 3);
+		L.aniso = fin(L.aniso, 0, -0.9, 0.9);
+		L.rim = fin(L.rim, 0.55, 0, 3);
+		L.rimPower = fin(L.rimPower, 2.2, 0.5, 8);
+		L.rimInvert = !!L.rimInvert;
+		L.sss = fin(L.sss, 0, 0, 2);
+		L.sky = fin(L.sky, 0.25, 0, 1.5);
+		L.ground = fin(L.ground, 0.14, 0, 1.5);
+		L.horizon = fin(L.horizon, 0, -1.5, 1.5);
+		L.fog = fin(L.fog, 0, 0, 1.5);
+		L.fogInvert = !!L.fogInvert;
+		L.normalMode = pickEnum(L.normalMode, NORMAL_MODES, 'auto');
+		L.normalJitter = fin(L.normalJitter, 0, 0, 1);
+		L.toneMap = pickEnum(L.toneMap, TONE_MAPS, 'aces');
+		L.solarize = fin(L.solarize, 0.72, 0.1, 0.98);
+		L.bloomThresh = fin(L.bloomThresh, 0.92, 0.2, 2.5);
+		L.bloomBoost = fin(L.bloomBoost, 0, 0, 2);
+		const g = L.gobo && typeof L.gobo === 'object' ? L.gobo : {};
+		L.gobo = {
+			type: pickEnum(g.type, GOBO_TYPES, 'off'),
+			scale: fin(g.scale, 4, 0.5, 24),
+			angle: fin(g.angle, 0, -TAU, TAU),
+			sharp: fin(g.sharp, 0.5, 0.05, 1),
+			speed: fin(g.speed, 0.35, -3, 3),
+			phase: fin(g.phase, 0, -TAU, TAU),
+			strength: fin(g.strength, 0.7, 0, 1),
+		};
+		L.expr = typeof L.expr === 'string' ? L.expr.slice(0, RPN_MAX_CHARS) : '';
+		const rawRig = Array.isArray(L.rig) && L.rig.length ? L.rig : DEFAULTS.light.rig;
+		L.rig = rawRig.slice(0, MAX_EMITTERS).map(sanitizeEmitter);
+		const rawLfos = Array.isArray(L.lfos) ? L.lfos : [];
+		L.lfos = rawLfos.slice(0, MAX_LFOS).map((l) => {
+			const o = l && typeof l === 'object' ? l : {};
+			return {
+				target: pickEnum(o.target, LFO_TARGETS, LFO_DEFAULT.target),
+				wave: pickEnum(o.wave, LFO_WAVES, LFO_DEFAULT.wave),
+				rate: fin(o.rate, LFO_DEFAULT.rate, 0, 8),
+				depth: fin(o.depth, LFO_DEFAULT.depth, -2, 2),
+				phase: fin(o.phase, LFO_DEFAULT.phase, -1, 1),
+			};
+		});
+		return L;
+	}
+
+	/*LIGHT_RPN_START*/
+	const RPN_VARS = { x: 1, y: 2, z: 3, nx: 4, ny: 5, nz: 6, d: 7, t: 8, lit: 9, i: 10, n: 11 };
+	const RPN_FUNCS = {
+		sin: [20, 1], cos: [21, 1], abs: [22, 1], sqrt: [23, 1], floor: [24, 1], fract: [25, 1],
+		pow: [26, 2], min: [27, 2], max: [28, 2],
+		clamp: [29, 3], mix: [30, 3], smoothstep: [31, 3], noise: [32, 3],
+	};
+	const RPN_OPS = { '+': [40, 1], '-': [41, 1], '*': [42, 2], '/': [43, 2], '%': [44, 2], neg: [45, 3] };
+
+	function compileRpn(src) {
+		const text = String(src || '').trim();
+		if (!text) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: '' };
+		if (text.length > RPN_MAX_CHARS) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Max ' + RPN_MAX_CHARS + ' chars' };
+		const ops = [];
+		const vals = [];
+		const stack = [];
+		const arityStack = [];
+		let spatial = false;
+		let usesTime = false;
+		let expectVal = true;
+		let idx = 0;
+
+		const emit = (code, val) => {
+			ops.push(code);
+			vals.push(val || 0);
+		};
+
+		while (idx < text.length) {
+			const ch = text[idx];
+			if (ch <= ' ') {
+				idx++;
+				continue;
+			}
+			if ((ch >= '0' && ch <= '9') || ch === '.') {
+				let end = idx;
+				while (end < text.length && ((text[end] >= '0' && text[end] <= '9') || text[end] === '.')) end++;
+				const num = parseFloat(text.slice(idx, end));
+				if (!isFinite(num)) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Bad number' };
+				emit(0, num);
+				idx = end;
+				expectVal = false;
+				continue;
+			}
+			if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_') {
+				let end = idx;
+				while (end < text.length && /\w/.test(text[end])) end++;
+				const id = text.slice(idx, end);
+				idx = end;
+				if (id === 'PI') {
+					emit(0, Math.PI);
+					expectVal = false;
+				} else if (id === 'TAU') {
+					emit(0, TAU);
+					expectVal = false;
+				} else if (id in RPN_VARS) {
+					const code = RPN_VARS[id];
+					if (code <= 3 || code === 7 || code >= 10) spatial = true;
+					if (code === 8) usesTime = true;
+					emit(code, 0);
+					expectVal = false;
+				} else if (id in RPN_FUNCS) {
+					stack.push({ fn: id, code: RPN_FUNCS[id][0], arity: RPN_FUNCS[id][1] });
+					expectVal = true;
+				} else {
+					return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Unknown: ' + id };
+				}
+				continue;
+			}
+			if (ch === '(') {
+				stack.push({ lp: true });
+				arityStack.push(1);
+				idx++;
+				expectVal = true;
+				continue;
+			}
+			if (ch === ',') {
+				while (stack.length && !stack[stack.length - 1].lp) {
+					const top = stack.pop();
+					emit(top.code, 0);
+				}
+				if (!stack.length) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Misplaced comma' };
+				arityStack[arityStack.length - 1]++;
+				idx++;
+				expectVal = true;
+				continue;
+			}
+			if (ch === ')') {
+				while (stack.length && !stack[stack.length - 1].lp) {
+					const top = stack.pop();
+					emit(top.code, 0);
+				}
+				if (!stack.length) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Unmatched )' };
+				stack.pop();
+				const args = arityStack.pop();
+				if (stack.length && stack[stack.length - 1].fn) {
+					const fn = stack.pop();
+					if (args !== fn.arity) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: fn.fn + ' needs ' + fn.arity + ' args' };
+					emit(fn.code, 0);
+				}
+				idx++;
+				expectVal = false;
+				continue;
+			}
+			if (ch in RPN_OPS) {
+				const key = ch === '-' && expectVal ? 'neg' : ch;
+				const [code, prec] = RPN_OPS[key];
+				while (stack.length && stack[stack.length - 1].op) {
+					const top = stack[stack.length - 1];
+					if ((key !== 'neg' && top.prec >= prec) || top.prec > prec) {
+						stack.pop();
+						emit(top.code, 0);
+					} else break;
+				}
+				stack.push({ op: true, code, prec });
+				idx++;
+				expectVal = true;
+				continue;
+			}
+			return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Bad char: ' + ch };
+		}
+		while (stack.length) {
+			const top = stack.pop();
+			if (top.lp) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Unmatched (' };
+			emit(top.code, 0);
+		}
+		if (ops.length > RPN_MAX_OPS) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Max ' + RPN_MAX_OPS + ' ops' };
+		let depth = 0;
+		for (let k = 0; k < ops.length; k++) {
+			const c = ops[k];
+			if (c <= 11) depth++;
+			else if (c >= 26 && c <= 28) depth -= 1;
+			else if (c >= 29 && c <= 32) depth -= 2;
+			else if (c >= 40 && c <= 44) depth -= 1;
+			if (depth < 1 || depth >= RPN_STACK_SIZE) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Stack error' };
+		}
+		if (depth !== 1) return { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: 'Incomplete expr' };
+		return { ops: new Int16Array(ops), vals: new Float32Array(vals), len: ops.length, spatial, usesTime, err: '' };
+	}
+
+	function evalRpn(prog, st, x, y, z, nx, ny, nz, d, t, lit, idx, count) {
+		const ops = prog.ops;
+		const vals = prog.vals;
+		const len = prog.len;
+		let sp = 0;
+		for (let k = 0; k < len; k++) {
+			const c = ops[k];
+			if (c === 0) st[sp++] = vals[k];
+			else if (c === 1) st[sp++] = x;
+			else if (c === 2) st[sp++] = y;
+			else if (c === 3) st[sp++] = z;
+			else if (c === 4) st[sp++] = nx;
+			else if (c === 5) st[sp++] = ny;
+			else if (c === 6) st[sp++] = nz;
+			else if (c === 7) st[sp++] = d;
+			else if (c === 8) st[sp++] = t;
+			else if (c === 9) st[sp++] = lit;
+			else if (c === 10) st[sp++] = idx;
+			else if (c === 11) st[sp++] = count;
+			else if (c === 20) st[sp - 1] = Math.sin(st[sp - 1]);
+			else if (c === 21) st[sp - 1] = Math.cos(st[sp - 1]);
+			else if (c === 22) st[sp - 1] = Math.abs(st[sp - 1]);
+			else if (c === 23) st[sp - 1] = Math.sqrt(Math.max(0, st[sp - 1]));
+			else if (c === 24) st[sp - 1] = Math.floor(st[sp - 1]);
+			else if (c === 25) st[sp - 1] = st[sp - 1] - Math.floor(st[sp - 1]);
+			else if (c === 26) {
+				const b = st[--sp];
+				st[sp - 1] = Math.pow(Math.abs(st[sp - 1]), b < -12 ? -12 : b > 12 ? 12 : b);
+			} else if (c === 27) {
+				const b = st[--sp];
+				if (b < st[sp - 1]) st[sp - 1] = b;
+			} else if (c === 28) {
+				const b = st[--sp];
+				if (b > st[sp - 1]) st[sp - 1] = b;
+			} else if (c === 29) {
+				const hi = st[--sp];
+				const lo = st[--sp];
+				const v = st[sp - 1];
+				st[sp - 1] = v < lo ? lo : v > hi ? hi : v;
+			} else if (c === 30) {
+				const f = st[--sp];
+				const b = st[--sp];
+				st[sp - 1] += (b - st[sp - 1]) * f;
+			} else if (c === 31) {
+				const v = st[--sp];
+				const e1 = st[--sp];
+				const e0 = st[sp - 1];
+				const u = Math.max(0, Math.min(1, (v - e0) / (e1 - e0 || 1)));
+				st[sp - 1] = u * u * (3 - 2 * u);
+			} else if (c === 32) {
+				const nz0 = st[--sp];
+				const ny0 = st[--sp];
+				const nx0 = st[sp - 1];
+				const s = Math.sin(nx0 * 3.1 + Math.cos(ny0 * 2.7)) * Math.cos(nz0 * 3.3 + Math.sin(nx0 * 1.9));
+				st[sp - 1] = s * 0.5 + 0.5;
+			} else if (c === 40) st[sp - 2] += st[--sp];
+			else if (c === 41) st[sp - 2] -= st[--sp];
+			else if (c === 42) st[sp - 2] *= st[--sp];
+			else if (c === 43) {
+				const b = st[--sp];
+				st[sp - 1] = Math.abs(b) > 1e-5 ? st[sp - 1] / b : 0;
+			} else if (c === 44) {
+				const b = st[--sp];
+				st[sp - 1] = Math.abs(b) > 1e-5 ? st[sp - 1] % b : 0;
+			} else if (c === 45) st[sp - 1] = -st[sp - 1];
+		}
+		const res = st[0];
+		return isFinite(res) ? res : 0;
+	}
+	/*LIGHT_RPN_END*/
+
+	function evalDiffuse(ndotl, ndotv, wrap, model, rough, toonSteps, toonSoft) {
+		if (model === 'lambert') return ndotl > 0 ? ndotl : 0;
+		const w = wrap > 0 ? wrap : 0;
+		const base = Math.max(0, (ndotl + w) / (1 + w));
+		if (model === 'wrap') return base;
+		if (model === 'oren') {
+			const r2 = rough * rough;
+			const A = 1 - (0.5 * r2) / (r2 + 0.33);
+			const B = (0.45 * r2) / (r2 + 0.09);
+			const sinL = Math.sqrt(Math.max(0, 1 - ndotl * ndotl));
+			const sinV = Math.sqrt(Math.max(0, 1 - ndotv * ndotv));
+			const tanMin = Math.min(sinL / Math.max(0.15, Math.abs(ndotl)), sinV / Math.max(0.15, Math.abs(ndotv)));
+			return base * (A + B * Math.max(0, sinL * sinV) * tanMin);
+		}
+		if (model === 'minnaert') {
+			const k = 0.35 + rough * 1.4;
+			return Math.pow(base, k) * Math.pow(Math.max(0.05, Math.abs(ndotv)), 1 - k);
+		}
+		if (model === 'toon') {
+			const scaled = base * toonSteps;
+			const band = Math.floor(scaled);
+			const frac = scaled - band;
+			const soft = Math.max(0.01, toonSoft);
+			const edge = Math.max(0, Math.min(1, (frac - (1 - soft)) / soft));
+			return Math.min(1, (band + edge * edge * (3 - 2 * edge)) / toonSteps);
+		}
+		return base;
+	}
+
+	function evalToneMap(lit, mode, solarize) {
+		const v = lit > 0 ? lit : 0;
+		if (mode === 'linear') return v > 1 ? 1 : v;
+		if (mode === 'reinhard') return v / (1 + v);
+		if (mode === 'aces') {
+			const out = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
+			return out < 0 ? 0 : out > 1 ? 1 : out;
+		}
+		if (mode === 'highkey') return Math.pow(Math.min(1, v * 1.18), 0.72);
+		if (mode === 'chiaroscuro') {
+			const c = Math.max(0, Math.min(1, (v - 0.14) * 1.55));
+			return c * c * (3 - 2 * c);
+		}
+		if (mode === 'solarize') {
+			const m = v / (1 + v * 0.45);
+			const out = m > solarize ? Math.max(0.04, solarize - (m - solarize) * 1.85) : m;
+			return out < 0 ? 0 : out > 1 ? 1 : out;
+		}
+		return v > 1 ? 1 : v;
+	}
+
+	function evalLfoWave(wave, phi) {
+		const p = ((phi % 1) + 1) % 1;
+		if (wave === 'sine') return Math.sin(p * TAU);
+		if (wave === 'tri') return 1 - 4 * Math.abs(((p + 0.25) % 1) - 0.5);
+		if (wave === 'saw') return p * 2 - 1;
+		if (wave === 'rsaw') return 1 - p * 2;
+		if (wave === 'square') return p < 0.5 ? 1 : -1;
+		if (wave === 'flicker') return Math.sin(p * TAU * 3) * 0.45 + Math.sin(p * TAU * 7 + 1.1) * 0.35 + Math.cos(p * TAU * 13 + 2.4) * 0.2;
+		if (wave === 'heartbeat') {
+			const b1 = Math.exp(-Math.pow((p - 0.16) / 0.055, 2));
+			const b2 = Math.exp(-Math.pow((p - 0.33) / 0.045, 2)) * 0.75;
+			return (b1 + b2) * 2 - 1;
+		}
+		if (wave === 'lightning') {
+			const s1 = p > 0.12 && p < 0.24 ? Math.exp(-(p - 0.12) * 32) : 0;
+			const s2 = p > 0.58 && p < 0.68 ? Math.exp(-(p - 0.58) * 38) * 0.85 : 0;
+			const s3 = p > 0.63 && p < 0.72 ? Math.exp(-(p - 0.63) * 42) : 0;
+			return Math.max(s1, s2, s3) * 2 - 1;
+		}
+		return 0;
+	}
+
+	function evalGobo(x, y, z, g, gCos, gSin, phase) {
+		const u = x * gCos - y * gSin;
+		const v = x * gSin + y * gCos;
+		const s = g.scale;
+		let raw = 0.5;
+		if (g.type === 'venetian') raw = Math.sin(u * s * Math.PI + phase) * 0.5 + 0.5;
+		else if (g.type === 'spokes') raw = Math.sin(Math.atan2(v, u) * Math.round(s) + phase) * 0.5 + 0.5;
+		else if (g.type === 'ripples') raw = Math.sin(Math.hypot(u, v) * s * Math.PI - phase) * 0.5 + 0.5;
+		else if (g.type === 'grid') raw = Math.max(Math.sin(u * s * Math.PI + phase), Math.sin(v * s * Math.PI + phase)) * 0.5 + 0.5;
+		else if (g.type === 'moire') raw = (Math.sin(u * s * 3.1 + phase) * Math.cos(v * s * 2.9 - phase * 0.7) + Math.sin((u + v) * s * 2.2)) * 0.25 + 0.5;
+		else if (g.type === 'caustics') {
+			const w1 = Math.sin(u * s * 2.1 + Math.cos(v * s * 1.9 + phase));
+			const w2 = Math.cos(v * s * 2.3 - Math.sin((u + z) * s * 1.7 - phase * 0.8));
+			raw = Math.pow(Math.max(0, 1 - Math.abs(w1 + w2) * 0.65), 2);
+		}
+		const edge = 0.5 - g.sharp * 0.46;
+		const t = Math.max(0, Math.min(1, (raw - edge) / Math.max(0.02, 1 - edge * 2)));
+		return t * t * (3 - 2 * t);
 	}
 
 	function hexToGray(hex) {
@@ -161,6 +651,7 @@ function createParticleFX(SHAPES) {
 	function mount(host, userPreset, opts) {
 		opts = opts || {};
 		const s = merge(clone(DEFAULTS), userPreset || {});
+		sanitizeLight(s.light, userPreset && userPreset.light);
 		const maxPixels = opts.maxPixels || MAX_PIXELS;
 		const ownsHost = !host;
 		if (ownsHost) {
@@ -180,15 +671,62 @@ function createParticleFX(SHAPES) {
 		const reduced = !opts.forceMotion && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const lut = new Uint32Array(PALETTE_SIZE * SHADE_LEVELS);
 		const grayRamp = new Uint8Array(PALETTE_SIZE);
-		const lightX = new Float32Array(MAX_LIGHTS);
-		const lightY = new Float32Array(MAX_LIGHTS);
-		const lightZ = new Float32Array(MAX_LIGHTS);
+		const octNx = new Float32Array(OCT_TEXELS);
+		const octNy = new Float32Array(OCT_TEXELS);
+		const octNz = new Float32Array(OCT_TEXELS);
+		const octHdr = new Float32Array(OCT_TEXELS);
+		const octTone = new Float32Array(OCT_TEXELS);
+		const octBloom = new Float32Array(OCT_TEXELS);
+		const octPreview = new Uint8Array(OCT_TEXELS);
+		for (let j = 0; j < OCT_SIZE; j++) {
+			const v = ((j + 0.5) / OCT_SIZE) * 2 - 1;
+			for (let i = 0; i < OCT_SIZE; i++) {
+				const u = ((i + 0.5) / OCT_SIZE) * 2 - 1;
+				let nz = 1 - Math.abs(u) - Math.abs(v);
+				let nx = u;
+				let ny = v;
+				if (nz < 0) {
+					nx = (1 - Math.abs(v)) * (u >= 0 ? 1 : -1);
+					ny = (1 - Math.abs(u)) * (v >= 0 ? 1 : -1);
+				}
+				const invL = 1 / (Math.hypot(nx, ny, nz) || 1);
+				const idx = j * OCT_SIZE + i;
+				octNx[idx] = nx * invL;
+				octNy[idx] = ny * invL;
+				octNz[idx] = nz * invL;
+			}
+		}
+		const dirType = new Uint8Array(MAX_EMITTERS);
+		const dirX = new Float32Array(MAX_EMITTERS);
+		const dirY = new Float32Array(MAX_EMITTERS);
+		const dirZ = new Float32Array(MAX_EMITTERS);
+		const dirInt = new Float32Array(MAX_EMITTERS);
+		const dirWrap = new Float32Array(MAX_EMITTERS);
+		const dirSpec = new Float32Array(MAX_EMITTERS);
+		const dirSpan = new Float32Array(MAX_EMITTERS);
+		const spType = new Uint8Array(MAX_EMITTERS);
+		const spX = new Float32Array(MAX_EMITTERS);
+		const spY = new Float32Array(MAX_EMITTERS);
+		const spZ = new Float32Array(MAX_EMITTERS);
+		const spDx = new Float32Array(MAX_EMITTERS);
+		const spDy = new Float32Array(MAX_EMITTERS);
+		const spDz = new Float32Array(MAX_EMITTERS);
+		const spInt = new Float32Array(MAX_EMITTERS);
+		const spWrap = new Float32Array(MAX_EMITTERS);
+		const spSpec = new Float32Array(MAX_EMITTERS);
+		const spRad = new Float32Array(MAX_EMITTERS);
+		const spConeIn = new Float32Array(MAX_EMITTERS);
+		const spConeOut = new Float32Array(MAX_EMITTERS);
+		const spThick = new Float32Array(MAX_EMITTERS);
+		const rpnStack = new Float32Array(RPN_STACK_SIZE);
 		const linkX = new Float32Array(LINK_SAMPLE);
 		const linkY = new Float32Array(LINK_SAMPLE);
 		const cursor = { x: 0, y: 0, gx: 0, gy: 0 };
 		const lastBounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, cx: 0, cy: 0, w: 0, h: 0, empty: true };
 
 		let px, py, pz, tx, ty, tz, sp, pc, normX, normY, normZ;
+		let densA = null;
+		let densB = null;
 		let cap = 0;
 		let n = 0;
 		let rw = 0;
@@ -197,26 +735,29 @@ function createParticleFX(SHAPES) {
 		let buf = null;
 		let ink = false;
 		let bgCss = '#000000';
-		let lights = 0;
+		let lightFlags = 0;
+		let dirCount = 0;
+		let spCount = 0;
+		let octDirty = true;
+		let rpnCompiled = { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: '' };
+		let rpnSource = null;
+		let goboCos = 1;
+		let goboSin = 0;
+		let goboPhaseNow = 0;
+		let effExposure = 1;
+		let effSolarize = 0.72;
+		let lightHandles = [];
 		let cosY = 1;
 		let sinY = 0;
 		let cosP = 1;
 		let sinP = 0;
-		let viewX = 0;
-		let viewY = 0;
-		let viewZ = 1;
-		let halfX = 0;
-		let halfY = 0;
-		let halfZ = 1;
-		let rimX = 0;
-		let rimY = 0;
-		let rimZ = -1;
 		let adapt = 1;
 		let cost = 0;
 		let slow = 0;
 		let fast = 0;
 		let fps = 60;
 		let time = 0;
+		let lightTime = 0;
 		let yaw = 0;
 		let progress = 1;
 		let raf = 0;
@@ -387,6 +928,151 @@ function createParticleFX(SHAPES) {
 			o[2] = z;
 		}
 
+		function computeNormals() {
+			if (!n) return;
+			let minX = Infinity, maxX = -Infinity;
+			let minY = Infinity, maxY = -Infinity;
+			let minZ = Infinity, maxZ = -Infinity;
+			for (let i = 0; i < n; i++) {
+				if (tx[i] < minX) minX = tx[i];
+				if (tx[i] > maxX) maxX = tx[i];
+				if (ty[i] < minY) minY = ty[i];
+				if (ty[i] > maxY) maxY = ty[i];
+				if (tz[i] < minZ) minZ = tz[i];
+				if (tz[i] > maxZ) maxZ = tz[i];
+			}
+			const cx = (minX + maxX) * 0.5;
+			const cy = (minY + maxY) * 0.5;
+			const cz = (minZ + maxZ) * 0.5;
+			const sx = maxX - minX;
+			const sy = maxY - minY;
+			const sz = maxZ - minZ;
+			const maxSpan = Math.max(sx, sy, sz, NORMAL_EPS);
+			const flatZ = sz / maxSpan < FLAT_RATIO;
+			const flatY = sy / maxSpan < FLAT_RATIO;
+			const mode = s.light.normalMode || 'auto';
+			const useDensity = mode === 'density' || (mode === 'auto' && !flatZ && !flatY);
+
+			if (useDensity) {
+				if (!densA) {
+					densA = new Float32Array(DENS_CELLS);
+					densB = new Float32Array(DENS_CELLS);
+				}
+				densA.fill(0);
+				const span = maxSpan * 1.15;
+				const invSpan = (DENS_N - 3) / span;
+				const half = span * 0.5;
+				const ox0 = cx - half;
+				const oy0 = cy - half;
+				const oz0 = cz - half;
+				const strideZ = DENS_N * DENS_N;
+				for (let i = 0; i < n; i++) {
+					const gx = Math.max(1, Math.min(DENS_N - 2, ((tx[i] - ox0) * invSpan + 1) | 0));
+					const gy = Math.max(1, Math.min(DENS_N - 2, ((ty[i] - oy0) * invSpan + 1) | 0));
+					const gz = Math.max(1, Math.min(DENS_N - 2, ((tz[i] - oz0) * invSpan + 1) | 0));
+					densA[gz * strideZ + gy * DENS_N + gx] += 1;
+				}
+				// separable 3-tap blur bridges inter-particle gaps
+				for (let z = 1; z < DENS_N - 1; z++) {
+					const zo = z * strideZ;
+					for (let y = 1; y < DENS_N - 1; y++) {
+						const row = zo + y * DENS_N;
+						for (let x = 1; x < DENS_N - 1; x++) {
+							densB[row + x] = densA[row + x - 1] + densA[row + x] * 2 + densA[row + x + 1];
+						}
+					}
+				}
+				for (let z = 1; z < DENS_N - 1; z++) {
+					const zo = z * strideZ;
+					for (let y = 1; y < DENS_N - 1; y++) {
+						const row = zo + y * DENS_N;
+						for (let x = 1; x < DENS_N - 1; x++) {
+							densA[row + x] = densB[row + x - DENS_N] + densB[row + x] * 2 + densB[row + x + DENS_N];
+						}
+					}
+				}
+				for (let z = 1; z < DENS_N - 1; z++) {
+					const zo = z * strideZ;
+					for (let y = 1; y < DENS_N - 1; y++) {
+						const row = zo + y * DENS_N;
+						for (let x = 1; x < DENS_N - 1; x++) {
+							densB[row + x] = densA[row + x - strideZ] + densA[row + x] * 2 + densA[row + x + strideZ];
+						}
+					}
+				}
+				for (let i = 0; i < n; i++) {
+					const gx = Math.max(1, Math.min(DENS_N - 2, ((tx[i] - ox0) * invSpan + 1) | 0));
+					const gy = Math.max(1, Math.min(DENS_N - 2, ((ty[i] - oy0) * invSpan + 1) | 0));
+					const gz = Math.max(1, Math.min(DENS_N - 2, ((tz[i] - oz0) * invSpan + 1) | 0));
+					const cell = gz * strideZ + gy * DENS_N + gx;
+					let nx = densB[cell - 1] - densB[cell + 1];
+					let ny = densB[cell - DENS_N] - densB[cell + DENS_N];
+					let nz = densB[cell - strideZ] - densB[cell + strideZ];
+					let len = Math.hypot(nx, ny, nz);
+					if (len < 1e-4) {
+						nx = tx[i] - cx;
+						ny = ty[i] - cy;
+						nz = tz[i] - cz;
+						len = Math.hypot(nx, ny, nz);
+					}
+					if (len > NORMAL_EPS) {
+						normX[i] = nx / len;
+						normY[i] = ny / len;
+						normZ[i] = nz / len;
+					} else {
+						normX[i] = 0;
+						normY[i] = 1;
+						normZ[i] = 0;
+					}
+				}
+			} else {
+				for (let i = 0; i < n; i++) {
+					let nx = tx[i] - cx;
+					let ny = ty[i] - cy;
+					let nz = tz[i] - cz;
+					if (mode === 'planar') {
+						nx = 0;
+						ny = 0;
+						nz = 1;
+					} else if (mode === 'cylindrical') {
+						ny = 0;
+					} else if (mode === 'dome' || (mode === 'auto' && (flatZ || flatY))) {
+						if (flatZ || mode === 'dome') {
+							const r2 = (nx * nx + ny * ny) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
+							nz += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
+						} else if (flatY) {
+							const r2 = (nx * nx + nz * nz) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
+							ny += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
+						}
+					}
+					const len = Math.hypot(nx, ny, nz);
+					if (len > NORMAL_EPS) {
+						normX[i] = nx / len;
+						normY[i] = ny / len;
+						normZ[i] = nz / len;
+					} else {
+						normX[i] = 0;
+						normY[i] = 1;
+						normZ[i] = 0;
+					}
+				}
+			}
+
+			const jitter = s.light.normalJitter || 0;
+			if (jitter > 0.001) {
+				const jRnd = mulberry32(s.seed ^ 0x51a7);
+				for (let i = 0; i < n; i++) {
+					const nx = normX[i] + (jRnd() * 2 - 1) * jitter;
+					const ny = normY[i] + (jRnd() * 2 - 1) * jitter;
+					const nz = normZ[i] + (jRnd() * 2 - 1) * jitter;
+					const len = Math.hypot(nx, ny, nz) || 1;
+					normX[i] = nx / len;
+					normY[i] = ny / len;
+					normZ[i] = nz / len;
+				}
+			}
+		}
+
 		function buildTargets(snap) {
 			const tier = tierOf();
 			const targetCount = Math.max(MIN_COUNT, Math.round(s.count * tier.count * adapt));
@@ -396,9 +1082,6 @@ function createParticleFX(SHAPES) {
 			const gen = shapeDef.gen;
 			const rnd = mulberry32(s.seed);
 			const o = new Float32Array(3);
-			let minX = Infinity, maxX = -Infinity;
-			let minY = Infinity, maxY = -Infinity;
-			let minZ = Infinity, maxZ = -Infinity;
 
 			for (let i = 0; i < n; i++) {
 				o[0] = o[1] = o[2] = 0;
@@ -416,46 +1099,8 @@ function createParticleFX(SHAPES) {
 					pz[i] = o[2];
 				}
 				pc[i] = colorIndex(s.color.mode, i, o, rnd);
-				if (o[0] < minX) minX = o[0];
-				if (o[0] > maxX) maxX = o[0];
-				if (o[1] < minY) minY = o[1];
-				if (o[1] > maxY) maxY = o[1];
-				if (o[2] < minZ) minZ = o[2];
-				if (o[2] > maxZ) maxZ = o[2];
 			}
-
-			const cx = (minX + maxX) * 0.5;
-			const cy = (minY + maxY) * 0.5;
-			const cz = (minZ + maxZ) * 0.5;
-			const sx = maxX - minX;
-			const sy = maxY - minY;
-			const sz = maxZ - minZ;
-			const maxSpan = Math.max(sx, sy, sz, NORMAL_EPS);
-			const flatZ = sz / maxSpan < FLAT_RATIO;
-			const flatY = sy / maxSpan < FLAT_RATIO;
-
-			for (let i = 0; i < n; i++) {
-				let nx = tx[i] - cx;
-				let ny = ty[i] - cy;
-				let nz = tz[i] - cz;
-				if (flatZ) {
-					const r2 = (nx * nx + ny * ny) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
-					nz += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
-				} else if (flatY) {
-					const r2 = (nx * nx + nz * nz) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
-					ny += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
-				}
-				const len = Math.hypot(nx, ny, nz);
-				if (len > NORMAL_EPS) {
-					normX[i] = nx / len;
-					normY[i] = ny / len;
-					normZ[i] = nz / len;
-				} else {
-					normX[i] = 0;
-					normY[i] = 1;
-					normZ[i] = 0;
-				}
-			}
+			computeNormals();
 			progress = snap ? 1 : 0;
 		}
 
@@ -470,47 +1115,290 @@ function createParticleFX(SHAPES) {
 			}
 		}
 
-		function setLightVec(idx, az, el) {
-			const ce = Math.cos(el);
-			lightX[idx] = Math.sin(az) * ce;
-			lightY[idx] = Math.sin(el);
-			lightZ[idx] = Math.cos(az) * ce;
+		function syncRate(rate, loopSec) {
+			if (!loopSec || Math.abs(rate) < 1e-4) return rate;
+			const cycles = Math.max(1, Math.round(Math.abs(rate) * loopSec));
+			return (rate < 0 ? -cycles : cycles) / loopSec;
 		}
 
 		function updateLights(dt) {
 			const L = s.light;
-			if (L.mode === 'off') {
-				lights = 0;
+			if (!L.on) {
+				lightFlags = 0;
+				dirCount = 0;
+				spCount = 0;
+				lightHandles = [];
 				return;
 			}
-			lights = MAX_LIGHTS;
-			let az = L.angle;
-			let el = L.height * HALF_PI;
-			if (L.mode === 'dynamic') {
-				az += time * L.speed;
-				el += Math.sin(time * BOB_RATE) * DYNAMIC_BOB;
-			} else if (L.mode === 'cursor') {
-				const ease = 1 - Math.exp(-LIGHT_EASE * dt);
+			if (!L.paused && !reduced) lightTime += dt * L.speed;
+			if (rpnSource !== L.expr) {
+				rpnSource = L.expr;
+				rpnCompiled = typeof compileRpn === 'function' ? compileRpn(L.expr) : { ops: null, vals: null, len: 0, spatial: false, usesTime: false, err: '' };
+				octDirty = true;
+			}
+
+			const lfoMod = { exposure: 0, yaw: 0, rim: 0, specular: 0, sky: 0, solarize: 0, goboPhase: 0, keyInt: 0, keyEl: 0, scanOff: 0, allInt: 0 };
+			const hasLfo = L.lfos.length > 0;
+			for (let i = 0; i < L.lfos.length; i++) {
+				const lfo = L.lfos[i];
+				const r = syncRate(lfo.rate, L.loopSec);
+				lfoMod[lfo.target] += evalLfoWave(lfo.wave, lightTime * r + lfo.phase) * lfo.depth;
+			}
+
+			const hasCursor = L.rig.some((e) => e.on && e.motion === 'cursor');
+			if (hasCursor) {
+				const ease = 1 - Math.exp(-LIGHT_EASE * Math.max(dt, 1 / 120));
 				cursor.x += (cursor.gx - cursor.x) * ease;
 				cursor.y += (cursor.gy - cursor.y) * ease;
-				az = cursor.x * Math.PI * 0.85;
-				el = -cursor.y * HALF_PI * 0.85;
 			}
-			setLightVec(0, az, el);
-			setLightVec(1, az + FILL_AZ, el + FILL_EL);
 
-			const ce = Math.cos(RIM_EL);
-			rimX = Math.sin(az + RIM_AZ) * ce;
-			rimY = Math.sin(RIM_EL);
-			rimZ = Math.cos(az + RIM_AZ) * ce;
+			const rigYaw = L.yaw + lfoMod.yaw;
+			const rigPitch = L.pitch;
+			const hasSolo = L.rig.some((e) => e.solo && e.on);
+			let animated = hasLfo || hasCursor || (rpnCompiled.ops && rpnCompiled.usesTime);
 
-			const hx = lightX[0] + viewX;
-			const hy = lightY[0] + viewY;
-			const hz = lightZ[0] + viewZ;
-			const hl = Math.hypot(hx, hy, hz) || 1;
-			halfX = hx / hl;
-			halfY = hy / hl;
-			halfZ = hz / hl;
+			dirCount = 0;
+			spCount = 0;
+			lightHandles = [];
+
+			for (let i = 0; i < L.rig.length; i++) {
+				const e = L.rig[i];
+				const active = e.on && (!hasSolo || e.solo);
+				let az = e.az + rigYaw;
+				let el = (e.el + (i === 0 ? lfoMod.keyEl : 0)) * HALF_PI + rigPitch;
+				let px0 = e.x;
+				let py0 = e.y;
+				let pz0 = e.z;
+				const r1 = syncRate(e.rate, L.loopSec);
+				const r2 = syncRate(e.rateY, L.loopSec);
+				const ph1 = lightTime * r1 * TAU + e.phase;
+				const ph2 = lightTime * r2 * TAU + e.phase * 1.7;
+
+				if (e.motion !== 'static') animated = true;
+				if (e.motion === 'orbit') {
+					az += ph1;
+					el += Math.sin(ph2) * e.ampY;
+				} else if (e.motion === 'lissajous') {
+					az += Math.sin(ph1) * e.amp;
+					el += Math.sin(ph2) * e.ampY;
+					px0 += Math.sin(ph1) * e.amp * 0.8;
+					py0 += Math.sin(ph2) * e.ampY * 0.8;
+				} else if (e.motion === 'pendulum') {
+					az += Math.sin(ph1) * e.amp;
+				} else if (e.motion === 'helix') {
+					az += ph1;
+					el += Math.cos(ph2) * e.ampY;
+					py0 += Math.sin(ph2) * e.ampY;
+				} else if (e.motion === 'scan') {
+					const ping = 1 - 2 * Math.abs((((lightTime * r1 + e.phase / TAU) % 1) + 1) % 1 - 0.5);
+					px0 = (ping * 2 - 1) * (0.9 + e.amp * 0.4);
+				} else if (e.motion === 'drift') {
+					az += (Math.sin(ph1) * 0.6 + Math.cos(ph2 * 1.3) * 0.4) * e.amp;
+					el += (Math.cos(ph1 * 0.8) * 0.6 + Math.sin(ph2) * 0.4) * e.ampY;
+					px0 += Math.sin(ph1) * e.amp * 0.6;
+					py0 += Math.cos(ph2) * e.ampY * 0.6;
+				} else if (e.motion === 'cursor') {
+					az = cursor.x * Math.PI * 0.85;
+					el = -cursor.y * HALF_PI * 0.85;
+					px0 = cursor.x * 1.35;
+					py0 = -cursor.y * 1.35;
+				}
+
+				const ce = Math.cos(el);
+				const lx = Math.sin(az) * ce;
+				const ly = Math.sin(el);
+				const lz = Math.cos(az) * ce;
+				const inten = e.intensity + lfoMod.allInt + (i === 0 ? lfoMod.keyInt : 0);
+
+				lightHandles.push({
+					idx: i,
+					type: e.type,
+					active,
+					az,
+					el: el / HALF_PI,
+					lx,
+					ly,
+					lz,
+					x: px0,
+					y: py0,
+					intensity: inten,
+					cone: e.cone,
+				});
+				if (!active || Math.abs(inten) < 1e-4) continue;
+
+				if (e.type === 'dir' || e.type === 'strip' || e.type === 'ring') {
+					dirType[dirCount] = e.type === 'dir' ? 0 : e.type === 'strip' ? 1 : 2;
+					dirX[dirCount] = lx;
+					dirY[dirCount] = ly;
+					dirZ[dirCount] = lz;
+					dirInt[dirCount] = inten;
+					dirWrap[dirCount] = e.wrap;
+					dirSpec[dirCount] = e.spec;
+					dirSpan[dirCount] = e.span;
+					dirCount++;
+				} else {
+					spType[spCount] = e.type === 'point' ? 0 : e.type === 'spot' ? 1 : 2;
+					if (e.type === 'scan') {
+						spX[spCount] = px0 + lfoMod.scanOff;
+						spDx[spCount] = lx;
+						spDy[spCount] = ly;
+						spDz[spCount] = lz;
+						spThick[spCount] = e.thick;
+					} else {
+						if (e.motion === 'orbit' || e.motion === 'helix') {
+							const rOrb = Math.hypot(e.x, e.z) || 1.4;
+							spX[spCount] = Math.sin(az) * rOrb;
+							spZ[spCount] = Math.cos(az) * rOrb;
+							spY[spCount] = py0;
+						} else {
+							spX[spCount] = px0;
+							spY[spCount] = py0;
+							spZ[spCount] = pz0;
+						}
+						const invAim = 1 / (Math.hypot(spX[spCount], spY[spCount], spZ[spCount]) || 1);
+						spDx[spCount] = -spX[spCount] * invAim;
+						spDy[spCount] = -spY[spCount] * invAim;
+						spDz[spCount] = -spZ[spCount] * invAim;
+						spRad[spCount] = e.radius;
+						spConeIn[spCount] = Math.cos(Math.max(0.02, e.cone * (1 - e.soft * 0.85)));
+						spConeOut[spCount] = Math.cos(e.cone);
+					}
+					spInt[spCount] = inten;
+					spWrap[spCount] = e.wrap;
+					spSpec[spCount] = e.spec;
+					spCount++;
+				}
+			}
+
+			effExposure = Math.max(0.05, L.exposure + lfoMod.exposure);
+			effSolarize = Math.max(0.1, Math.min(0.98, L.solarize + lfoMod.solarize));
+			const hasGobo = L.gobo.type !== 'off' && L.gobo.strength > 0.005;
+			if (hasGobo) {
+				goboCos = Math.cos(L.gobo.angle);
+				goboSin = Math.sin(L.gobo.angle);
+				goboPhaseNow = L.gobo.phase + lfoMod.goboPhase + lightTime * syncRate(L.gobo.speed, L.loopSec) * TAU;
+			}
+
+			lightFlags =
+				(spCount > 0 ? FLAG_SPATIAL : 0) |
+				(hasGobo ? FLAG_GOBO : 0) |
+				(L.bloomBoost > 0.005 ? FLAG_BLOOM : 0) |
+				(rpnCompiled.ops && rpnCompiled.spatial ? FLAG_EXPR_SPATIAL : 0) |
+				(L.fog > 0.005 ? FLAG_FOG : 0);
+
+			if (octDirty || animated) {
+				const sky = Math.max(0, L.sky + lfoMod.sky);
+				const gnd = Math.max(0, L.ground);
+				const hCos = Math.cos(L.horizon);
+				const hSin = Math.sin(L.horizon);
+				const rimAmt = Math.max(0, L.rim + lfoMod.rim);
+				const rimPow = L.rimPower;
+				const rimSign = L.rimInvert ? -1 : 1;
+				const specMul = Math.max(0, L.specular + lfoMod.specular);
+				const specPow = L.specPower;
+				const aniso = L.aniso;
+				const sss = L.sss;
+				const diffModel = L.diffuse;
+				const rough = L.roughness;
+				const tSteps = L.toonSteps;
+				const tSoft = L.toonSoft;
+				const toneMode = L.toneMap;
+				const bThresh = L.bloomThresh;
+				const bBoost = L.bloomBoost;
+				const useRpnOct = !!(rpnCompiled.ops && !rpnCompiled.spatial);
+				const canFastTone = (lightFlags & (FLAG_SPATIAL | FLAG_GOBO | FLAG_EXPR_SPATIAL)) === 0;
+
+				for (let k = 0; k < OCT_TEXELS; k++) {
+					const nx = octNx[k];
+					const ny = octNy[k];
+					const nz = octNz[k];
+					const hemi = (ny * hCos + nz * hSin) * 0.5 + 0.5;
+					let lit = gnd + (sky - gnd) * hemi;
+					const rvx = 2 * nz * nx;
+					const rvy = 2 * nz * ny;
+					const rvz = 2 * nz * nz - 1;
+
+					for (let j = 0; j < dirCount; j++) {
+						let lx = dirX[j];
+						let ly = dirY[j];
+						let lz = dirZ[j];
+						const dt0 = dirType[j];
+						if (dt0 === 1) {
+							// strip: pull direction along horizontal tangent toward reflection vector
+							const span = dirSpan[j];
+							const tx0 = lz;
+							const tz0 = -lx;
+							const tLen = Math.hypot(tx0, tz0) || 1;
+							const u0 = tx0 / tLen;
+							const w0 = tz0 / tLen;
+							const proj = Math.max(-span, Math.min(span, (rvx - lx) * u0 + (rvz - lz) * w0));
+							lx += u0 * proj;
+							lz += w0 * proj;
+							const inv = 1 / (Math.hypot(lx, ly, lz) || 1);
+							lx *= inv;
+							ly *= inv;
+							lz *= inv;
+						} else if (dt0 === 2) {
+							// ring: bias light toward circular halo around its axis
+							const dot = rvx * lx + rvy * ly + rvz * lz;
+							let rx = rvx - dot * lx;
+							let ry = rvy - dot * ly;
+							let rz = rvz - dot * lz;
+							const rl = Math.hypot(rx, ry, rz);
+							if (rl > 1e-4) {
+								const sRing = dirSpan[j] * 0.65 / rl;
+								lx += rx * sRing;
+								ly += ry * sRing;
+								lz += rz * sRing;
+								const inv = 1 / (Math.hypot(lx, ly, lz) || 1);
+								lx *= inv;
+								ly *= inv;
+								lz *= inv;
+							}
+						}
+						const ndotl = nx * lx + ny * ly + nz * lz;
+						const diff = evalDiffuse(ndotl, nz, dirWrap[j], diffModel, rough, tSteps, tSoft);
+						let spec = 0;
+						const spW = dirSpec[j] * specMul;
+						if (spW > 0.001 && dirInt[j] > 0) {
+							let hx = lx;
+							let hy = ly;
+							let hz = lz + 1;
+							const hl = Math.hypot(hx, hy, hz) || 1;
+							hx /= hl;
+							hy /= hl;
+							hz /= hl;
+							let ndoth = nx * hx + ny * hy + nz * hz;
+							if (Math.abs(aniso) > 0.02) {
+								const stretch = aniso > 0 ? hx * aniso : hy * -aniso;
+								ndoth = Math.max(0, ndoth - Math.abs(stretch) * 0.35 + (1 - Math.abs(stretch)) * Math.abs(aniso) * 0.12);
+							}
+							if (ndoth > 0) spec = Math.pow(ndoth, specPow) * spW * 0.85;
+						}
+						let sssTerm = 0;
+						if (sss > 0.001 && dirInt[j] > 0) {
+							sssTerm = Math.max(0, (-ndotl + 0.4) / 1.4) * sss * 0.45;
+						}
+						lit += (diff + spec + sssTerm) * dirInt[j];
+					}
+
+					if (rimAmt > 0.001) {
+						const fres = Math.pow(Math.max(0, 1 - Math.abs(nz)), rimPow);
+						lit += fres * rimAmt * rimSign;
+					}
+					if (useRpnOct) lit = evalRpn(rpnCompiled, rpnStack, 0, 0, 0, nx, ny, nz, 1, lightTime, lit, 0, 1);
+
+					octHdr[k] = lit;
+					const exposed = lit * effExposure;
+					const mapped = evalToneMap(exposed, toneMode, effSolarize);
+					octPreview[k] = Math.max(0, Math.min(255, (mapped * 255) | 0));
+					if (canFastTone) {
+						octTone[k] = mapped;
+						octBloom[k] = bBoost > 0 && exposed > bThresh ? Math.min(2.2, (exposed - bThresh) * bBoost) : 0;
+					}
+				}
+				octDirty = false;
+			}
 		}
 
 		function resize() {
@@ -727,27 +1615,105 @@ function createParticleFX(SHAPES) {
 
 				const dFade = Math.max(MIN_FADE, Math.min(1, 1 - (depth - NEAR_DEPTH * CAM_DIST) * DEPTH_RANGE));
 				let shade = dFade;
+				let bloomAdd = 0;
 
-				if (lights > 0) {
+				if (L.on) {
 					const rnx = normX[i] * cosY - normZ[i] * sinY;
 					const rnz1 = normX[i] * sinY + normZ[i] * cosY;
 					const rny = normY[i] * cosP - rnz1 * sinP;
 					const rnz = normY[i] * sinP + rnz1 * cosP;
 
-					const kd = Math.max(0, (rnx * lightX[0] + rny * lightY[0] + rnz * lightZ[0] + KEY_WRAP) * INV_KEY_WRAP);
-					const fd = Math.max(0, (rnx * lightX[1] + rny * lightY[1] + rnz * lightZ[1] + FILL_WRAP) * INV_FILL_WRAP) * FILL_WEIGHT;
-					const rimDot = 1 - Math.abs(rnz);
-					const rimDir = Math.max(0, (rnx * rimX + rny * rimY + rnz * rimZ + RIM_BIAS) * INV_RIM_BIAS);
-					const rimVal = rimDot * rimDot * (RIM_SUBTLE + rimDir) * L.rim;
-					const specDot = Math.max(0, rnx * halfX + rny * halfY + rnz * halfZ);
-					const specVal = Math.pow(specDot, 10) * SPEC_GAIN * L.specular;
+					const invSum = 1 / (Math.abs(rnx) + Math.abs(rny) + Math.abs(rnz) + NORMAL_EPS);
+					let uOct = rnx * invSum;
+					let vOct = rny * invSum;
+					if (rnz < 0) {
+						const tmpU = uOct;
+						uOct = (1 - Math.abs(vOct)) * (tmpU >= 0 ? 1 : -1);
+						vOct = (1 - Math.abs(tmpU)) * (vOct >= 0 ? 1 : -1);
+					}
+					const iu = Math.max(0, Math.min(OCT_SIZE - 1, ((uOct * 0.5 + 0.5) * OCT_SIZE) | 0));
+					const iv = Math.max(0, Math.min(OCT_SIZE - 1, ((vOct * 0.5 + 0.5) * OCT_SIZE) | 0));
+					const oIdx = iv * OCT_SIZE + iu;
 
-					const lit = L.ambient + (kd + fd) * L.strength + rimVal + specVal * TONE_WHITE;
-					const litWeight = ink ? Math.max(0.18, 1.15 - lit * 0.78) : lit;
-					shade = Math.max(0, Math.min(1, dFade * litWeight));
+					let mapped;
+					if ((lightFlags & (FLAG_SPATIAL | FLAG_GOBO | FLAG_EXPR_SPATIAL)) === 0) {
+						mapped = octTone[oIdx];
+						if (lightFlags & FLAG_BLOOM) bloomAdd = octBloom[oIdx];
+					} else {
+						let lit = octHdr[oIdx];
+						if (lightFlags & FLAG_SPATIAL) {
+							const specMul = L.specular;
+							const specPow = L.specPower;
+							for (let j = 0; j < spCount; j++) {
+								const t = spType[j];
+								if (t === 2) {
+									const sd = Math.abs(x1 * spDx[j] + y2 * spDy[j] + z2 * spDz[j] - spX[j]);
+									const th = spThick[j];
+									const u = sd / th;
+									if (u < 3.2) lit += Math.exp(-u * u) * spInt[j];
+								} else {
+									const dx = spX[j] - x1;
+									const dy = spY[j] - y2;
+									const dz = spZ[j] - z2;
+									const dist = Math.hypot(dx, dy, dz);
+									const rad = spRad[j];
+									if (dist < rad && dist > 1e-4) {
+										let att = 1 - dist / rad;
+										att *= att;
+										const invDist = 1 / dist;
+										const lx = dx * invDist;
+										const ly = dy * invDist;
+										const lz = dz * invDist;
+										if (t === 1) {
+											const cd = -(lx * spDx[j] + ly * spDy[j] + lz * spDz[j]);
+											const co = spConeOut[j];
+											if (cd <= co) continue;
+											const ci = spConeIn[j];
+											if (cd < ci) {
+												const f = (cd - co) / Math.max(1e-4, ci - co);
+												att *= f * f * (3 - 2 * f);
+											}
+										}
+										const ndotl = rnx * lx + rny * ly + rnz * lz;
+										const w = spWrap[j];
+										const diff = Math.max(0, (ndotl + w) / (1 + w));
+										let spec = 0;
+										if (spSpec[j] * specMul > 0.001 && spInt[j] > 0) {
+											const hx = lx;
+											const hy = ly;
+											const hz = lz + 1;
+											const ndoth = (rnx * hx + rny * hy + rnz * hz) / (Math.hypot(hx, hy, hz) || 1);
+											if (ndoth > 0) spec = Math.pow(ndoth, specPow) * spSpec[j] * specMul * 0.85;
+										}
+										lit += (diff + spec) * spInt[j] * att;
+									}
+								}
+							}
+						}
+						if (lightFlags & FLAG_GOBO) {
+							const gm = evalGobo(x1, y2, z2, L.gobo, goboCos, goboSin, goboPhaseNow);
+							lit *= 1 - L.gobo.strength + L.gobo.strength * gm;
+						}
+						if (lightFlags & FLAG_EXPR_SPATIAL) {
+							lit = evalRpn(rpnCompiled, rpnStack, x1, y2, z2, rnx, rny, rnz, depth, lightTime, lit, i, n);
+						}
+						const exposed = lit * effExposure;
+						mapped = evalToneMap(exposed, L.toneMap, effSolarize);
+						if ((lightFlags & FLAG_BLOOM) && exposed > L.bloomThresh) {
+							bloomAdd = Math.min(2.2, (exposed - L.bloomThresh) * L.bloomBoost);
+						}
+					}
+
+					const litWeight = ink ? Math.max(0.14, 1.12 - mapped * 0.88) : mapped;
+					shade = Math.max(0, Math.min(1, dFade * litWeight + bloomAdd * 0.18));
+					if (lightFlags & FLAG_FOG) {
+						const fogK = Math.max(0, Math.min(1, (depth - NEAR_DEPTH * CAM_DIST) * DEPTH_RANGE * L.fog * 1.65));
+						const fogTarget = L.fogInvert ? 1 : 0;
+						shade += (fogTarget - shade) * fogK;
+					}
 				}
 
-				let ptSize = r.size * scaleMul;
+				let ptSize = (r.size + bloomAdd) * scaleMul;
 				if (hasDof) {
 					const blur = Math.abs(depth - focusDepth) * dofAmt;
 					ptSize = Math.min(4 * scaleMul, ptSize + blur * 1.4 * scaleMul);
@@ -925,6 +1891,8 @@ function createParticleFX(SHAPES) {
 			const prevQuality = s.render.quality;
 			const prevColorMode = s.color.mode;
 			const prevStops = JSON.stringify(s.color.stops);
+			const prevNormMode = s.light.normalMode;
+			const prevNormJitter = s.light.normalJitter;
 			let heavy = false;
 			let lutDirty = false;
 
@@ -943,10 +1911,17 @@ function createParticleFX(SHAPES) {
 			}
 
 			merge(s, patch);
+			if (patch.light) {
+				sanitizeLight(s.light, patch.light);
+				octDirty = true;
+			}
 			if (s.render.quality !== prevQuality) resize();
 			if (lutDirty || JSON.stringify(s.color.stops) !== prevStops) buildLut();
 			if (heavy) buildTargets(!playing);
-			else if (s.color.mode !== prevColorMode) rebuildColors();
+			else {
+				if (s.light.normalMode !== prevNormMode || s.light.normalJitter !== prevNormJitter) computeNormals();
+				if (s.color.mode !== prevColorMode) rebuildColors();
+			}
 
 			if (!playing) renderScene(0, ctx, rw, rh, false);
 		}
@@ -1061,6 +2036,20 @@ function createParticleFX(SHAPES) {
 				yaw = 0;
 				if (!playing) renderScene(0, ctx, rw, rh, false);
 			},
+			resetLightTime() {
+				lightTime = 0;
+				octDirty = true;
+				if (!playing) renderScene(0, ctx, rw, rh, false);
+			},
+			lightState: () => ({
+				oct: octPreview,
+				octSize: OCT_SIZE,
+				handles: lightHandles,
+				err: rpnCompiled.err,
+				ops: rpnCompiled.len,
+				spatial: rpnCompiled.spatial,
+				maxOps: RPN_MAX_OPS,
+			}),
 			stats: () => ({ fps, n, w: rw, h: rh }),
 			bounds: () => Object.assign({}, lastBounds),
 			toSvg,

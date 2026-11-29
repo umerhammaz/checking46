@@ -345,7 +345,7 @@ body {
 
 .tab-bar {
 	display: grid;
-	grid-template-columns: repeat(5, 1fr);
+	grid-template-columns: repeat(6, 1fr);
 	border-bottom: 1px solid var(--line);
 	background: var(--chrome);
 	flex: 0 0 auto;
@@ -357,10 +357,10 @@ body {
 	border-radius: 0;
 	background: transparent;
 	color: var(--muted);
-	padding: 9px 2px;
-	font-size: 10.5px;
+	padding: 9px 1px;
+	font-size: 9.5px;
 	font-weight: 600;
-	letter-spacing: 0.06em;
+	letter-spacing: 0.04em;
 	text-transform: uppercase;
 }
 
@@ -762,4 +762,79 @@ kbd {
 
 .toast.show {
 	opacity: 1;
+}
+
+/* ---------- Light Workstation ---------- */
+.light-head {
+	display: grid;
+	grid-template-columns: 68px 1fr;
+	gap: 10px;
+	align-items: center;
+	margin-bottom: 8px;
+}
+
+.matcap-sphere {
+	width: 68px;
+	height: 68px;
+	border-radius: 50%;
+	border: 1px solid var(--line-strong);
+	background: #050505;
+	cursor: grab;
+	display: block;
+}
+
+.matcap-sphere:active {
+	cursor: grabbing;
+}
+
+.light-subtabs {
+	display: grid;
+	grid-template-columns: repeat(5, 1fr);
+	gap: 3px;
+	margin: 6px 0 8px;
+}
+
+.light-subtabs button {
+	padding: 4px 2px;
+	font-size: 10px;
+}
+
+.emitter-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-bottom: 6px;
+}
+
+.emitter-chip {
+	padding: 3px 6px;
+	font-size: 10.5px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.emitter-chip.muted {
+	opacity: 0.45;
+	text-decoration: line-through;
+}
+
+.emitter-chip.neg {
+	border-style: dashed;
+}
+
+.lfo-card {
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 6px 8px;
+	margin-top: 6px;
+	background: var(--bg);
+}
+
+.lfo-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px;
+	margin-bottom: 4px;
 }

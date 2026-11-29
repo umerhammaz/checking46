@@ -22,12 +22,20 @@
 
 	const COLOR_MODES = ['index', 'radius', 'height', 'angle', 'random'];
 	const QUALITIES = ['potato', 'normal', 'ultra'];
-	const LIGHT_MODES = ['off', 'studio', 'dynamic', 'cursor'];
 	const PARTICLE_STYLES = ['soft', 'halftone', 'crisp', 'cross'];
 	const ASPECTS = ['fill', '1:1', '4:5', '16:9', '9:16', '21:9'];
 	const GUIDE_MODES = ['off', 'center', 'thirds', 'golden', 'margins', 'grid'];
 	const SAFE_MARGINS = [0, 0.05, 0.08, 0.1, 0.12];
-	const TABS = ['Create', 'Arrange', 'Look', 'Motion', 'Export'];
+	const TABS = ['Create', 'Arrange', 'Look', 'Light', 'Motion', 'Export'];
+	const LIGHT_SUBTABS = ['Rig', 'Optics', 'Animate', 'FX', 'Presets'];
+	const EMITTER_TYPES = ['dir', 'point', 'spot', 'strip', 'ring', 'scan'];
+	const LIGHT_MOTIONS = ['static', 'orbit', 'lissajous', 'pendulum', 'helix', 'scan', 'drift', 'cursor'];
+	const DIFFUSE_MODELS = ['wrap', 'lambert', 'oren', 'minnaert', 'toon'];
+	const TONE_MAPS = ['aces', 'reinhard', 'linear', 'highkey', 'chiaroscuro', 'solarize'];
+	const NORMAL_MODES = ['auto', 'density', 'radial', 'dome', 'cylindrical', 'planar'];
+	const GOBO_TYPES = ['off', 'venetian', 'spokes', 'ripples', 'grid', 'moire', 'caustics'];
+	const LFO_WAVES = ['sine', 'tri', 'saw', 'rsaw', 'square', 'flicker', 'heartbeat', 'lightning'];
+	const LFO_TARGETS = ['exposure', 'yaw', 'rim', 'specular', 'sky', 'solarize', 'goboPhase', 'keyInt', 'keyEl', 'scanOff', 'allInt'];
 	const SOURCES = ['Library', 'SVG', 'Text', 'Image', 'Mesh', 'Draw', 'Formula', 'SDF'];
 	const STORAGE_KEY = 'particle_studio_projects_v1';
 
@@ -66,13 +74,143 @@
 		Chalk: { bg: '#e6e6e6', stops: ['#141414', '#484848', '#8a8a8a', '#cccccc'] },
 	};
 
+	function mkEmit(o) {
+		return Object.assign(
+			{ type: 'dir', on: true, solo: false, az: 0.6, el: 0.5, x: 0.8, y: 0.8, z: 1.4, intensity: 1, wrap: 0.35, spec: 1, radius: 2.2, cone: 0.6, soft: 0.35, span: 0.8, thick: 0.18, motion: 'static', rate: 0.2, rateY: 0.35, amp: 0.45, ampY: 0.3, phase: 0 },
+			o || {}
+		);
+	}
+
 	const LIGHT_PRESETS = {
-		Rembrandt: { mode: 'studio', angle: 0.78, height: 0.58, strength: 1.25, ambient: 0.16, rim: 0.75, specular: 0.65 },
-		Beauty: { mode: 'studio', angle: 0.05, height: 0.72, strength: 1.05, ambient: 0.34, rim: 0.35, specular: 0.4 },
-		'Noir Split': { mode: 'studio', angle: 1.55, height: 0.12, strength: 1.45, ambient: 0.06, rim: 0.95, specular: 0.85 },
-		'Eclipse Rim': { mode: 'studio', angle: 2.85, height: 0.3, strength: 0.8, ambient: 0.08, rim: 1.4, specular: 0.7 },
-		'Gallery Soft': { mode: 'studio', angle: 0.45, height: 0.45, strength: 0.95, ambient: 0.4, rim: 0.35, specular: 0.25 },
-		'Cursor Follow': { mode: 'cursor', angle: 0.6, height: 0.5, strength: 1.2, ambient: 0.2, rim: 0.65, specular: 0.65 },
+		Rembrandt: {
+			group: 'Studio',
+			on: true, exposure: 1.05, sky: 0.14, ground: 0.08, rim: 0.75, specular: 0.65, specPower: 18, diffuse: 'wrap', toneMap: 'aces',
+			rig: [mkEmit({ az: 0.78, el: 0.58, intensity: 1.3, wrap: 0.28 }), mkEmit({ az: -1.65, el: 0.2, intensity: 0.28, wrap: 0.7, spec: 0.2 })],
+		},
+		Paramount: {
+			group: 'Studio',
+			on: true, exposure: 1.05, sky: 0.3, ground: 0.22, rim: 0.4, specular: 0.45, specPower: 14, diffuse: 'wrap', toneMap: 'aces',
+			rig: [mkEmit({ az: 0.02, el: 0.75, intensity: 1.15, wrap: 0.45 }), mkEmit({ az: 0, el: -0.55, intensity: 0.45, wrap: 0.8, spec: 0.15 })],
+		},
+		'Noir Split': {
+			group: 'Studio',
+			on: true, exposure: 1.15, sky: 0.05, ground: 0.02, rim: 0.95, rimPower: 3, specular: 0.85, specPower: 28, diffuse: 'lambert', toneMap: 'chiaroscuro',
+			rig: [mkEmit({ az: 1.55, el: 0.12, intensity: 1.6, wrap: 0.05 }), mkEmit({ az: -1.5, el: 0, intensity: -0.35, wrap: 0.5, spec: 0 })],
+		},
+		'Ring Beauty': {
+			group: 'Studio',
+			on: true, exposure: 1.0, sky: 0.26, ground: 0.18, rim: 0.5, specular: 0.9, specPower: 24, diffuse: 'wrap', toneMap: 'aces',
+			rig: [mkEmit({ type: 'ring', az: 0.1, el: 0.25, intensity: 1.25, wrap: 0.55, span: 1.1 })],
+		},
+		'Chiaroscuro Cutter': {
+			group: 'Studio',
+			on: true, exposure: 1.25, sky: 0.12, ground: 0.04, rim: 0.85, specular: 0.7, specPower: 22, diffuse: 'oren', roughness: 0.7, toneMap: 'chiaroscuro',
+			rig: [mkEmit({ az: 0.95, el: 0.65, intensity: 1.65, wrap: 0.2 }), mkEmit({ az: -0.8, el: -0.2, intensity: -0.75, wrap: 0.4, spec: 0 })],
+		},
+		'Gallery Soft': {
+			group: 'Studio',
+			on: true, exposure: 1.0, sky: 0.42, ground: 0.3, rim: 0.3, specular: 0.22, diffuse: 'oren', roughness: 0.85, toneMap: 'reinhard',
+			rig: [mkEmit({ az: 0.45, el: 0.48, intensity: 0.95, wrap: 0.72 }), mkEmit({ az: -1.4, el: 0.3, intensity: 0.45, wrap: 0.85, spec: 0.1 })],
+		},
+		'Venetian Blinds': {
+			group: 'Cinematic',
+			on: true, exposure: 1.2, sky: 0.08, ground: 0.04, rim: 0.55, specular: 0.6, toneMap: 'chiaroscuro',
+			gobo: { type: 'venetian', scale: 5.5, angle: 0.35, sharp: 0.78, speed: 0.12, phase: 0, strength: 0.88 },
+			rig: [mkEmit({ az: 0.9, el: 0.45, intensity: 1.55, wrap: 0.2 })],
+		},
+		'Cathedral Spot': {
+			group: 'Cinematic',
+			on: true, exposure: 1.15, sky: 0.06, ground: 0.02, rim: 0.65, specular: 0.75, bloomThresh: 0.85, bloomBoost: 0.65, fog: 0.35, toneMap: 'aces',
+			rig: [mkEmit({ type: 'spot', x: 0.35, y: 1.5, z: 1.3, intensity: 2.2, radius: 3.4, cone: 0.52, soft: 0.45 })],
+		},
+		'Chrome Strips': {
+			group: 'Cinematic',
+			on: true, exposure: 1.1, sky: 0.1, ground: 0.06, rim: 0.9, specular: 1.45, specPower: 42, aniso: 0.65, bloomThresh: 0.95, bloomBoost: 0.55, toneMap: 'aces',
+			rig: [
+				mkEmit({ type: 'strip', az: 1.1, el: 0.5, intensity: 1.25, span: 1.4, spec: 1.5 }),
+				mkEmit({ type: 'strip', az: -1.15, el: -0.25, intensity: 0.95, span: 1.3, spec: 1.4 }),
+			],
+		},
+		'Water Caustics': {
+			group: 'Cinematic',
+			on: true, exposure: 1.15, sky: 0.18, ground: 0.08, rim: 0.5, specular: 0.8, bloomThresh: 0.9, bloomBoost: 0.45, toneMap: 'aces',
+			gobo: { type: 'caustics', scale: 3.6, angle: 0.2, sharp: 0.62, speed: 0.28, phase: 0, strength: 0.82 },
+			rig: [mkEmit({ az: 0.2, el: 0.82, intensity: 1.4, wrap: 0.4 })],
+		},
+		'Eclipse Rim': {
+			group: 'Cinematic',
+			on: true, exposure: 1.15, sky: 0.05, ground: 0.03, rim: 1.65, rimPower: 2.8, sss: 1.1, specular: 0.75, bloomThresh: 0.9, bloomBoost: 0.7, toneMap: 'aces',
+			rig: [mkEmit({ az: 2.9, el: 0.25, intensity: 1.1, wrap: 0.2 })],
+		},
+		'Darkroom Solarize': {
+			group: 'Cinematic',
+			on: true, exposure: 1.35, sky: 0.18, ground: 0.12, rim: 0.8, specular: 0.9, specPower: 16, toneMap: 'solarize', solarize: 0.66,
+			rig: [mkEmit({ az: 0.7, el: 0.55, intensity: 1.45, wrap: 0.3 }), mkEmit({ az: -1.8, el: 0.3, intensity: 0.55, wrap: 0.5 })],
+		},
+		'Blueprint Cel': {
+			group: 'Cinematic',
+			on: true, exposure: 1.05, sky: 0.16, ground: 0.08, rim: 0.9, rimPower: 3.2, rimInvert: true, diffuse: 'toon', toonSteps: 4, toonSoft: 0.06, specular: 0.2, toneMap: 'linear',
+			rig: [mkEmit({ az: 0.85, el: 0.6, intensity: 1.2, wrap: 0.15 })],
+		},
+		'Twin Suns': {
+			group: 'Kinetic',
+			on: true, exposure: 1.05, sky: 0.12, ground: 0.06, rim: 0.65, specular: 0.9, specPower: 26, bloomThresh: 0.92, bloomBoost: 0.5, toneMap: 'aces',
+			rig: [
+				mkEmit({ az: 0, el: 0.4, intensity: 1.25, motion: 'orbit', rate: 0.22, rateY: 0.44, ampY: 0.35 }),
+				mkEmit({ az: 3.14, el: -0.25, intensity: 0.85, motion: 'orbit', rate: -0.18, rateY: 0.36, ampY: 0.3 }),
+			],
+		},
+		'Laser Scanner': {
+			group: 'Kinetic',
+			on: true, exposure: 1.15, sky: 0.14, ground: 0.08, rim: 0.45, bloomThresh: 0.82, bloomBoost: 0.95, toneMap: 'aces',
+			rig: [
+				mkEmit({ az: 0.5, el: 0.5, intensity: 0.55, wrap: 0.6, spec: 0.2 }),
+				mkEmit({ type: 'scan', az: 0, el: 0.98, intensity: 1.85, thick: 0.14, motion: 'scan', rate: 0.32, amp: 0.6 }),
+			],
+		},
+		'Neon Flicker': {
+			group: 'Kinetic',
+			on: true, exposure: 1.05, sky: 0.08, ground: 0.04, rim: 0.9, specular: 0.85, bloomThresh: 0.88, bloomBoost: 0.65, toneMap: 'chiaroscuro',
+			rig: [mkEmit({ type: 'strip', az: 0.8, el: 0.35, intensity: 1.4, span: 1.2 }), mkEmit({ az: -1.7, el: 0.4, intensity: 0.35 })],
+			lfos: [{ target: 'keyInt', wave: 'flicker', rate: 0.65, depth: 0.75, phase: 0 }],
+		},
+		'Lissajous Fireflies': {
+			group: 'Kinetic',
+			on: true, exposure: 1.15, sky: 0.08, ground: 0.04, rim: 0.4, specular: 1.1, specPower: 30, bloomThresh: 0.84, bloomBoost: 0.85, toneMap: 'aces',
+			rig: [
+				mkEmit({ type: 'point', x: 0, y: 0, z: 1.1, intensity: 1.8, radius: 2.0, motion: 'lissajous', rate: 0.25, rateY: 0.37, amp: 1.2, ampY: 1.0 }),
+				mkEmit({ type: 'point', x: 0, y: 0, z: 0.9, intensity: 1.5, radius: 1.8, motion: 'lissajous', rate: -0.31, rateY: 0.22, amp: 1.1, ampY: 1.1, phase: 1.6 }),
+			],
+		},
+		'Strobe Shutter': {
+			group: 'Kinetic',
+			on: true, exposure: 1.0, sky: 0.05, ground: 0.03, rim: 0.8, specular: 0.95, bloomThresh: 0.85, bloomBoost: 0.75, toneMap: 'chiaroscuro',
+			rig: [mkEmit({ az: 0.6, el: 0.4, intensity: 1.5, motion: 'pendulum', rate: 0.5, amp: 1.4 })],
+			lfos: [{ target: 'exposure', wave: 'square', rate: 2.0, depth: 0.65, phase: 0 }],
+		},
+		'Cursor Torch': {
+			group: 'Kinetic',
+			on: true, exposure: 1.1, sky: 0.1, ground: 0.05, rim: 0.7, specular: 0.9, specPower: 26, bloomThresh: 0.9, bloomBoost: 0.5, toneMap: 'aces',
+			rig: [
+				mkEmit({ type: 'point', z: 1.25, intensity: 1.9, radius: 2.3, motion: 'cursor' }),
+				mkEmit({ az: -1.8, el: 0.4, intensity: 0.25, wrap: 0.7, spec: 0.1 }),
+			],
+		},
+		'Breathing Core': {
+			group: 'Kinetic',
+			on: true, exposure: 1.0, sky: 0.1, ground: 0.06, rim: 0.65, sss: 0.9, bloomThresh: 0.85, bloomBoost: 0.7, toneMap: 'aces',
+			rig: [mkEmit({ type: 'point', x: 0, y: 0, z: 0.15, intensity: 1.6, radius: 1.9, wrap: 0.8 }), mkEmit({ az: 0.5, el: 0.7, intensity: 0.55 })],
+			lfos: [{ target: 'keyInt', wave: 'heartbeat', rate: 0.45, depth: 0.7, phase: 0 }],
+		},
+	};
+
+	const LIGHT_SHADER_SNIPPETS = {
+		'Zebra Contour': 'lit * (0.55 + 0.45 * sin((nx * 6 + ny * 6) * PI + t * 2))',
+		'Interference Waves': 'lit * (0.5 + 0.5 * sin(x * 12 + t * 3) * cos(y * 12 - t * 2))',
+		'Pulse Rings': 'lit + 0.65 * pow(sin(sqrt(x * x + y * y) * 14 - t * 4) * 0.5 + 0.5, 4)',
+		'Rim Posterize': 'floor(clamp(lit, 0, 1) * 5) / 5 + pow(1 - abs(nz), 3) * 0.6',
+		'Height Glow': 'lit * mix(0.25, 1.45, smoothstep(-0.9, 0.9, y))',
+		Crosshatch: 'lit * clamp(abs(sin((x + y) * 18)) + abs(sin((x - y) * 18)), 0.15, 1.2)',
 	};
 
 	const FORMULA_SNIPPETS = {
@@ -224,6 +362,8 @@
 		showBounds: false,
 		activeTab: 'Create',
 		sourceTab: 'Library',
+		lightSubTab: 'Rig',
+		selectedLight: 0,
 		cloudBudget: 9000,
 		loopSec: 4,
 		drawSym: 1,
@@ -269,6 +409,10 @@
 	const tabBtns = {};
 	const sourcePanes = {};
 	const sourceBtns = {};
+	const lightSubPanes = {};
+	const lightSubBtns = {};
+	let matcapCtx = null;
+	let matcapImg = null;
 
 	let history = [];
 	let histIdx = -1;
@@ -768,12 +912,42 @@
 		}
 
 		if (studio.tool === 'light') {
-			const L = fx.getPreset().light;
-			const gx = clamp(500 + (L.angle / Math.PI) * 380, 50, 950);
-			const gy = clamp(500 - L.height * 380, 50, 950);
-			parts.push(line(500, 500, gx, gy, '#ffffff', 0.35, '4 4'));
-			parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="18" fill="rgba(255,255,255,0.14)" stroke="#ffffff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>');
-			parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="4" fill="#ffffff"/>');
+			const ls = fx.lightState();
+			parts.push('<circle cx="500" cy="500" r="380" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-dasharray="4 6" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+			parts.push(line(500, 120, 500, 880, '#ffffff', 0.1));
+			parts.push(line(120, 500, 880, 500, '#ffffff', 0.1));
+			ls.handles.forEach((h) => {
+				const isSpatial = h.type === 'point' || h.type === 'spot';
+				const gx = clamp(500 + (isSpatial ? h.x * 260 : (h.az / Math.PI) * 380), 40, 960);
+				const gy = clamp(500 - (isSpatial ? h.y * 260 : h.el * 380), 40, 960);
+				const sel = h.idx === studio.selectedLight;
+				const neg = h.intensity < 0;
+				const back = !isSpatial && h.lz < 0;
+				const op = h.active ? (sel ? 0.95 : 0.55) : 0.2;
+				parts.push(line(500, 500, gx, gy, '#ffffff', sel ? 0.42 : 0.16, back ? '3 4' : '4 4'));
+				if (h.type === 'scan') {
+					const sx = -h.ly * 420;
+					const sy = h.lx * 420;
+					parts.push(line(gx - sx, gy - sy, gx + sx, gy + sy, '#ffffff', op * 0.7, '6 3', 1.2));
+				} else if (h.type === 'spot') {
+					const ang = Math.atan2(500 - gy, 500 - gx);
+					const cLen = 90;
+					const a1 = ang - h.cone * 0.5;
+					const a2 = ang + h.cone * 0.5;
+					parts.push(line(gx, gy, gx + Math.cos(a1) * cLen, gy + Math.sin(a1) * cLen, '#ffffff', op * 0.5));
+					parts.push(line(gx, gy, gx + Math.cos(a2) * cLen, gy + Math.sin(a2) * cLen, '#ffffff', op * 0.5));
+				}
+				const r = sel ? 20 : 13;
+				parts.push(
+					'<circle cx="' + gx + '" cy="' + gy + '" r="' + r + '" fill="' + (neg ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.12)') + '" stroke="#ffffff" stroke-opacity="' + op + '" stroke-width="' + (sel ? 1.8 : 1.1) + '"' + (back || neg ? ' stroke-dasharray="4 3"' : '') + ' vector-effect="non-scaling-stroke"/>'
+				);
+				if (neg) {
+					parts.push(line(gx - 7, gy, gx + 7, gy, '#ffffff', op));
+				} else {
+					parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="' + (sel ? 4 : 2.5) + '" fill="#ffffff" fill-opacity="' + op + '"/>');
+				}
+				parts.push('<text x="' + (gx + r + 5) + '" y="' + (gy + 4) + '" fill="#ffffff" fill-opacity="' + op + '" font-size="18" font-family="ui-monospace,monospace">' + (h.idx + 1) + '</text>');
+			});
 		}
 
 		if (activeSnap.slice) {
@@ -852,9 +1026,39 @@
 			return;
 		}
 		if (studio.tool === 'light' && e.button === 0) {
-			grab = { mode: 'light' };
+			const ls = fx.lightState();
+			const sx = ((e.clientX - rect.left) / rect.width) * 1000;
+			const sy = ((e.clientY - rect.top) / rect.height) * 1000;
+			let best = -1;
+			let bestD = 55;
+			ls.handles.forEach((h) => {
+				const isSp = h.type === 'point' || h.type === 'spot';
+				const gx = clamp(500 + (isSp ? h.x * 260 : (h.az / Math.PI) * 380), 40, 960);
+				const gy = clamp(500 - (isSp ? h.y * 260 : h.el * 380), 40, 960);
+				const d = Math.hypot(sx - gx, sy - gy);
+				if (d < bestD) {
+					bestD = d;
+					best = h.idx;
+				}
+			});
+			if (best >= 0) {
+				studio.selectedLight = best;
+				syncUI();
+			}
+			const p0 = fx.getPreset();
+			const em0 = p0.light.rig[studio.selectedLight] || p0.light.rig[0];
+			grab = {
+				mode: 'light',
+				x: e.clientX,
+				y: e.clientY,
+				sub: e.altKey ? 'rig' : e.shiftKey ? 'power' : 'pos',
+				yaw0: p0.light.yaw,
+				pitch0: p0.light.pitch,
+				int0: em0 ? em0.intensity : 1,
+				wrap0: em0 ? em0.wrap : 0.35,
+			};
 			frame.setPointerCapture(e.pointerId);
-			updateLightFromPointer(e);
+			if (grab.sub === 'pos') updateLightFromPointer(e);
 			return;
 		}
 		if (studio.tool === 'slice' && e.button === 0) {
@@ -873,17 +1077,42 @@
 	});
 
 	function updateLightFromPointer(e) {
-		const rect = frame.getBoundingClientRect();
-		const nx = clamp(((e.clientX - rect.left) / rect.width - 0.5) / 0.38, -1, 1);
-		const ny = clamp((0.5 - (e.clientY - rect.top) / rect.height) / 0.38, -1, 1);
 		const p = fx.getPreset();
-		updateScene({
-			light: {
-				mode: p.light.mode === 'off' || p.light.mode === 'cursor' ? 'studio' : p.light.mode,
-				angle: round2(nx * Math.PI),
-				height: round2(ny),
-			},
-		}, false);
+		const rig = p.light.rig.map((em) => Object.assign({}, em));
+		const idx = clamp(studio.selectedLight, 0, Math.max(0, rig.length - 1));
+		if (!rig[idx]) return;
+		if (grab && grab.sub === 'rig') {
+			const dx = e.clientX - grab.x;
+			const dy = e.clientY - grab.y;
+			updateScene({
+				light: {
+					on: true,
+					yaw: round2(clamp(grab.yaw0 + dx * 0.01, -Math.PI, Math.PI)),
+					pitch: round2(clamp(grab.pitch0 - dy * 0.006, -1.4, 1.4)),
+				},
+			}, false);
+			return;
+		}
+		if (grab && grab.sub === 'power') {
+			const dx = e.clientX - grab.x;
+			const dy = grab.y - e.clientY;
+			rig[idx].intensity = round2(clamp(grab.int0 + dy * 0.012, -3, 4));
+			rig[idx].wrap = round2(clamp(grab.wrap0 + dx * 0.004, 0, 1));
+			updateScene({ light: { on: true, rig } }, false);
+			return;
+		}
+		const rect = frame.getBoundingClientRect();
+		const em = rig[idx];
+		if (em.type === 'point' || em.type === 'spot') {
+			em.x = round2(clamp(((e.clientX - rect.left) / rect.width - 0.5) / 0.26, -2.5, 2.5));
+			em.y = round2(clamp((0.5 - (e.clientY - rect.top) / rect.height) / 0.26, -2.5, 2.5));
+		} else {
+			const nx = clamp(((e.clientX - rect.left) / rect.width - 0.5) / 0.38, -1, 1);
+			const ny = clamp((0.5 - (e.clientY - rect.top) / rect.height) / 0.38, -1, 1);
+			em.az = round2(nx * Math.PI);
+			em.el = round2(ny);
+		}
+		updateScene({ light: { on: true, rig } }, false);
 	}
 
 	function updateSliceFromPointer(e) {
@@ -1256,7 +1485,12 @@
 		if (preset.shape !== 'formula') delete preset.formula;
 		if (preset.shape !== 'sdf') delete preset.sdf;
 		if (preset.shape !== 'cloud') delete preset.cloud;
-		if (preset.light.mode === 'off') delete preset.light;
+		if (!preset.light.on) delete preset.light;
+		else {
+			if (!preset.light.expr) delete preset.light.expr;
+			if (!preset.light.lfos.length) delete preset.light.lfos;
+			if (preset.light.gobo.type === 'off') delete preset.light.gobo;
+		}
 		if (!preset.mods.cut) delete preset.mods.cutAngle;
 		return diff(preset, FX.defaults) || {};
 	}
@@ -1295,8 +1529,11 @@
 		return 'const SHAPES = (function () {\n' + units.filter((unit) => kept.has(unit)).join('\n') + '\nreturn {' + shape + '\n};\n})();';
 	}
 
-	function runtimeCode(component, shape) {
-		let src = String(createParticleFX).replace(COMMENT_LINES, '');
+	function runtimeCode(component, shape, preset) {
+		let src = String(createParticleFX);
+		const needsRpn = !!(preset && preset.light && preset.light.on && preset.light.expr);
+		if (!needsRpn) src = src.replace(/\/\*LIGHT_RPN_START\*\/[\s\S]*?\/\*LIGHT_RPN_END\*\//, '');
+		src = src.replace(COMMENT_LINES, '');
 		if (!component) src = src.replace(/\n\tfunction defineElement\(tag\) \{[\s\S]*?\n\t\}\n/, '\n');
 		if (shape !== 'formula') src = src.replace(/\n\t\tformula: [^\n]*/, '');
 		if (shape !== 'sdf') src = src.replace(/\n\t\tsdf: [^\n]*/, '');
@@ -1304,16 +1541,26 @@
 		return src.replace(/\n\treturn \{ mount[^\n]*\};/, '\n\treturn { mount' + (component ? ', defineElement' : '') + ' };');
 	}
 
-	function bundle(component) {
+	function bundle(component, preset) {
 		const shape = fx.getPreset().shape;
-		return compact(shapesCode(shape) + '\nconst ParticleFX = (' + runtimeCode(component, shape) + ')(SHAPES);');
+		return compact(shapesCode(shape) + '\nconst ParticleFX = (' + runtimeCode(component, shape, preset) + ')(SHAPES);');
+	}
+
+	function escapeJsonForScript(obj) {
+		return JSON.stringify(obj)
+			.replace(/</g, '\\u003c')
+			.replace(/>/g, '\\u003e')
+			.replace(/&/g, '\\u0026')
+			.replace(/\u2028/g, '\\u2028')
+			.replace(/\u2029/g, '\\u2029');
 	}
 
 	function snippet(component) {
-		const json = JSON.stringify(exportPreset()).replace(/</g, '\\u003c');
-		const code = bundle(component);
+		const exp = exportPreset();
+		const json = escapeJsonForScript(exp);
+		const code = bundle(component, exp);
 		if (!component) return '<script>\n' + code + '\nconst fx = ParticleFX.mount(null, ' + json + ');\n</script>';
-		const attr = json.replace(/&/g, '&amp;').replace(/'/g, '&#39;');
+		const attr = json.replace(/'/g, '&#39;');
 		return (
 			'<script>\n' + code + '\nParticleFX.defineElement();\n</script>\n' +
 			"<particle-fx preset='" + attr + "' style=\"display:block;width:100%;height:100vh\"></particle-fx>"
@@ -1482,6 +1729,52 @@
 			if (tabPanes[t]) tabPanes[t].classList.toggle('active', t === name);
 			if (tabBtns[t]) tabBtns[t].classList.toggle('active', t === name);
 		});
+		if (name === 'Light') renderMatcapSphere();
+	}
+
+	function setLightSubTab(name) {
+		studio.lightSubTab = name;
+		LIGHT_SUBTABS.forEach((t) => {
+			if (lightSubPanes[t]) lightSubPanes[t].style.display = t === name ? 'block' : 'none';
+			if (lightSubBtns[t]) lightSubBtns[t].classList.toggle('active', t === name);
+		});
+	}
+
+	function renderMatcapSphere() {
+		if (!matcapCtx) return;
+		const size = 68;
+		if (!matcapImg) matcapImg = matcapCtx.createImageData(size, size);
+		const data = matcapImg.data;
+		const ls = fx.lightState();
+		const on = fx.getPreset().light.on;
+		const oct = ls.oct;
+		const os = ls.octSize;
+		const half = size * 0.5;
+		const rad = half - 2;
+		for (let y = 0; y < size; y++) {
+			const ny = (half - y - 0.5) / rad;
+			for (let x = 0; x < size; x++) {
+				const nx = (x + 0.5 - half) / rad;
+				const r2 = nx * nx + ny * ny;
+				const idx = (y * size + x) * 4;
+				if (r2 > 1) {
+					data[idx] = data[idx + 1] = data[idx + 2] = 6;
+					data[idx + 3] = 255;
+					continue;
+				}
+				const nz = Math.sqrt(1 - r2);
+				let v = Math.round(nz * 145 + 30);
+				if (on) {
+					const inv = 1 / (Math.abs(nx) + Math.abs(ny) + nz + 1e-6);
+					const iu = clamp(((nx * inv * 0.5 + 0.5) * os) | 0, 0, os - 1);
+					const iv = clamp(((ny * inv * 0.5 + 0.5) * os) | 0, 0, os - 1);
+					v = oct[iv * os + iu];
+				}
+				data[idx] = data[idx + 1] = data[idx + 2] = v;
+				data[idx + 3] = 255;
+			}
+		}
+		matcapCtx.putImageData(matcapImg, 0, 0);
 	}
 
 	function setSourceTab(name) {
@@ -1684,6 +1977,7 @@
 	function syncUI() {
 		const preset = fx.getPreset();
 		syncers.forEach((sync) => sync(preset));
+		if (studio.activeTab === 'Light') renderMatcapSphere();
 	}
 
 	function syncStudioUI() {
@@ -2210,27 +2504,455 @@
 				addControl(check('render.smooth', 'Smooth Splat')),
 				addControl(select('render.quality', 'Quality', QUALITIES)),
 				addControl(check('render.auto', 'Auto-Adapt')),
+			])
+		);
+		return pane;
+	}
+
+	function applyLightPreset(preset) {
+		const fresh = FX.clone(FX.defaults.light);
+		const clean = FX.clone(preset);
+		delete clean.group;
+		FX.merge(fresh, clean);
+		studio.selectedLight = 0;
+		updateScene({ light: fresh }, true);
+	}
+
+	function generateLightRig(kind) {
+		const fresh = FX.clone(FX.defaults.light);
+		fresh.on = true;
+		if (kind === 'studio') {
+			const keyAz = round2(rand(-1.8, 1.8));
+			const keyEl = round2(rand(0.15, 0.85));
+			fresh.diffuse = pick(['wrap', 'lambert', 'oren', 'minnaert']);
+			fresh.toneMap = pick(['aces', 'reinhard', 'chiaroscuro']);
+			fresh.sky = round2(rand(0.06, 0.32));
+			fresh.ground = round2(rand(0.02, 0.18));
+			fresh.rim = round2(rand(0.25, 1.1));
+			fresh.specular = round2(rand(0.3, 1.1));
+			fresh.specPower = Math.round(rand(8, 42));
+			fresh.rig = [
+				mkEmit({ type: pick(['dir', 'dir', 'strip', 'ring']), az: keyAz, el: keyEl, intensity: round2(rand(1.0, 1.65)), wrap: round2(rand(0.15, 0.6)) }),
+				mkEmit({ az: round2(keyAz + rand(1.6, 2.8) * (Math.random() < 0.5 ? 1 : -1)), el: round2(rand(-0.3, 0.45)), intensity: round2(Math.random() < 0.28 ? -rand(0.25, 0.65) : rand(0.2, 0.55)), wrap: round2(rand(0.45, 0.85)), spec: 0.2 }),
+			];
+			if (Math.random() < 0.5) {
+				fresh.rig.push(mkEmit({ az: round2(keyAz + Math.PI), el: round2(rand(0.2, 0.6)), intensity: round2(rand(0.45, 1.0)), wrap: 0.25 }));
+			}
+		} else if (kind === 'kinetic') {
+			fresh.toneMap = pick(['aces', 'chiaroscuro', 'solarize']);
+			fresh.bloomThresh = round2(rand(0.8, 1.0));
+			fresh.bloomBoost = round2(rand(0.35, 0.95));
+			fresh.sky = round2(rand(0.05, 0.18));
+			fresh.rig = [
+				mkEmit({ type: pick(['dir', 'point', 'spot', 'strip']), az: round2(rand(-3, 3)), el: round2(rand(-0.3, 0.7)), intensity: round2(rand(1.1, 1.85)), motion: pick(['orbit', 'lissajous', 'pendulum', 'helix']), rate: round2(rand(0.18, 0.45)), rateY: round2(rand(0.2, 0.55)), amp: round2(rand(0.5, 1.4)), ampY: round2(rand(0.3, 0.8)) }),
+				mkEmit({ type: pick(['scan', 'point', 'dir']), az: round2(rand(-3, 3)), el: round2(rand(-0.4, 0.8)), intensity: round2(rand(0.7, 1.6)), motion: pick(['scan', 'orbit', 'drift']), rate: round2(rand(-0.35, 0.35) || 0.25), thick: round2(rand(0.1, 0.28)) }),
+			];
+			if (Math.random() < 0.6) {
+				fresh.gobo = { type: pick(['venetian', 'spokes', 'ripples', 'moire', 'caustics']), scale: round2(rand(2.5, 7)), angle: round2(rand(-1.5, 1.5)), sharp: round2(rand(0.4, 0.8)), speed: round2(rand(0.15, 0.45)), phase: 0, strength: round2(rand(0.55, 0.88)) };
+			}
+			if (Math.random() < 0.65) {
+				fresh.lfos = [{ target: pick(['exposure', 'rim', 'keyInt', 'goboPhase']), wave: pick(['sine', 'flicker', 'heartbeat', 'tri']), rate: round2(rand(0.25, 0.9)), depth: round2(rand(0.25, 0.65)), phase: 0 }];
+			}
+		} else {
+			const cur = fx.getPreset().light;
+			FX.merge(fresh, cur);
+			fresh.on = true;
+			fresh.rig = cur.rig.map((e) =>
+				Object.assign({}, e, {
+					az: round2(clamp(e.az + rand(-0.4, 0.4), -Math.PI, Math.PI)),
+					el: round2(clamp(e.el + rand(-0.2, 0.2), -1, 1)),
+					intensity: round2(clamp(e.intensity + rand(-0.25, 0.25), -2, 3)),
+					wrap: round2(clamp(e.wrap + rand(-0.15, 0.15), 0, 1)),
+				})
+			);
+			fresh.rim = round2(clamp(cur.rim + rand(-0.2, 0.2), 0, 2));
+			fresh.specular = round2(clamp(cur.specular + rand(-0.2, 0.2), 0, 2));
+		}
+		studio.selectedLight = 0;
+		updateScene({ light: fresh }, true);
+		note(kind === 'mutate' ? 'Rig mutated' : 'Generated ' + kind + ' rig');
+	}
+
+	function buildLightTab() {
+		const pane = el('div', { className: 'tab-pane' });
+
+		const sphere = el('canvas', { className: 'matcap-sphere', width: 68, height: 68, title: 'Drag sphere to aim selected light' });
+		matcapCtx = sphere.getContext('2d');
+		sphere.addEventListener('pointerdown', (e) => {
+			if (e.button !== 0) return;
+			sphere.setPointerCapture(e.pointerId);
+			const aim = (ev) => {
+				const r = sphere.getBoundingClientRect();
+				const nx = clamp(((ev.clientX - r.left) / r.width) * 2 - 1, -1, 1);
+				const ny = clamp(1 - ((ev.clientY - r.top) / r.height) * 2, -1, 1);
+				const p = fx.getPreset();
+				const rig = p.light.rig.map((em) => Object.assign({}, em));
+				const idx = clamp(studio.selectedLight, 0, Math.max(0, rig.length - 1));
+				if (!rig[idx]) return;
+				rig[idx].az = round2(nx * Math.PI * 0.9);
+				rig[idx].el = round2(ny);
+				updateScene({ light: { on: true, rig } }, false);
+			};
+			const up = () => {
+				sphere.removeEventListener('pointermove', aim);
+				sphere.removeEventListener('pointerup', up);
+				sphere.removeEventListener('pointercancel', up);
+				recordHistory(true);
+			};
+			sphere.addEventListener('pointermove', aim);
+			sphere.addEventListener('pointerup', up);
+			sphere.addEventListener('pointercancel', up);
+			aim(e);
+		});
+
+		const onBtn = btn('Lights: Off', () => {
+			const cur = fx.getPreset().light.on;
+			updateScene({ light: { on: !cur } }, true);
+		});
+		const pauseLBtn = btn('Freeze', () => updateScene({ light: { paused: !fx.getPreset().light.paused } }, true));
+		syncers.push((p) => {
+			onBtn.textContent = p.light.on ? 'Lights: On' : 'Lights: Off';
+			onBtn.classList.toggle('active', p.light.on);
+			pauseLBtn.textContent = p.light.paused ? 'Resume' : 'Freeze';
+			pauseLBtn.classList.toggle('active', p.light.paused);
+		});
+
+		const subNav = el('div', { className: 'light-subtabs' });
+		LIGHT_SUBTABS.forEach((name) => {
+			const b = btn(name, () => setLightSubTab(name));
+			lightSubBtns[name] = b;
+			subNav.append(b);
+		});
+
+		// --- Rig Sub-Tab ---
+		const emitterBar = el('div', { className: 'emitter-bar' });
+		const editEmitter = (mutate, imm) => {
+			const p = fx.getPreset();
+			const rig = p.light.rig.map((em) => Object.assign({}, em));
+			const idx = clamp(studio.selectedLight, 0, Math.max(0, rig.length - 1));
+			if (!rig[idx]) return;
+			mutate(rig[idx], rig, idx);
+			updateScene({ light: { on: true, rig } }, !!imm);
+		};
+		const addEmitter = (overrides) => {
+			const p = fx.getPreset();
+			if (p.light.rig.length >= 16) return note('Max 16 emitters');
+			const rig = p.light.rig.map((em) => Object.assign({}, em));
+			rig.push(mkEmit(overrides));
+			studio.selectedLight = rig.length - 1;
+			updateScene({ light: { on: true, rig } }, true);
+		};
+
+		const emControl = (field, label, min, max, step, showFor) => {
+			const inp = el('input', { type: 'range', min, max, step });
+			const out = el('output');
+			const dec = String(step).includes('.') ? Math.min(2, String(step).split('.')[1].length) : 0;
+			const setVal = (v, imm) => {
+				out.textContent = Number(v).toFixed(dec);
+				editEmitter((em) => (em[field] = Number(v)), imm);
+			};
+			wireLocalRange(inp, out, mkEmit()[field], (v) => Number(v).toFixed(dec), (v) => setVal(v, false), (v) => setVal(v, true));
+			const row = el('label', { className: 'row' }, [el('span', { textContent: label }), inp, out]);
+			syncers.push((p) => {
+				const em = p.light.rig[clamp(studio.selectedLight, 0, Math.max(0, p.light.rig.length - 1))];
+				if (!em) return;
+				row.style.display = !showFor || showFor.includes(em.type) ? 'grid' : 'none';
+				inp.value = em[field];
+				out.textContent = Number(em[field]).toFixed(dec);
+			});
+			return row;
+		};
+
+		const emTypeSel = el('select');
+		EMITTER_TYPES.forEach((t) => emTypeSel.append(el('option', { value: t, textContent: t })));
+		emTypeSel.addEventListener('change', () => editEmitter((em) => (em.type = emTypeSel.value), true));
+
+		const emSoloBtn = btn('Solo', () => editEmitter((em) => (em.solo = !em.solo), true));
+		const emMuteBtn = btn('Mute', () => editEmitter((em) => (em.on = !em.on), true));
+		const emDupBtn = btn('Dup', () => {
+			const p = fx.getPreset();
+			const em = p.light.rig[clamp(studio.selectedLight, 0, p.light.rig.length - 1)];
+			if (em) addEmitter(Object.assign({}, em, { az: round2(em.az + 0.5) }));
+		});
+		const emDelBtn = btn('Del', () => {
+			const p = fx.getPreset();
+			if (p.light.rig.length <= 1) return note('Keep at least 1 light');
+			const rig = p.light.rig.map((em) => Object.assign({}, em));
+			const idx = clamp(studio.selectedLight, 0, rig.length - 1);
+			rig.splice(idx, 1);
+			studio.selectedLight = Math.max(0, idx - 1);
+			updateScene({ light: { rig } }, true);
+		});
+
+		syncers.push((p) => {
+			const rig = p.light.rig;
+			studio.selectedLight = clamp(studio.selectedLight, 0, Math.max(0, rig.length - 1));
+			emitterBar.innerHTML = '';
+			rig.forEach((em, idx) => {
+				const chip = btn(
+					(idx + 1) + ' ' + (em.intensity < 0 ? 'cut' : em.type),
+					() => {
+						studio.selectedLight = idx;
+						syncUI();
+						renderOverlay();
+					},
+					{ className: 'emitter-chip' + (idx === studio.selectedLight ? ' active' : '') + (!em.on ? ' muted' : '') + (em.intensity < 0 ? ' neg' : '') }
+				);
+				emitterBar.append(chip);
+			});
+			const sel = rig[studio.selectedLight];
+			if (sel) {
+				emTypeSel.value = sel.type;
+				emSoloBtn.classList.toggle('active', !!sel.solo);
+				emMuteBtn.classList.toggle('active', !sel.on);
+			}
+		});
+
+		const rigPane = el('div', {}, [
+			emitterBar,
+			el('div', { className: 'btns btns-4' }, [
+				btn('+ Dir', () => addEmitter({ type: 'dir', az: round2(rand(-2.5, 2.5)), el: round2(rand(0.1, 0.8)) })),
+				btn('+ Point', () => addEmitter({ type: 'point', x: 0.7, y: 0.6, z: 1.2, intensity: 1.5 })),
+				btn('+ Spot', () => addEmitter({ type: 'spot', x: 0.4, y: 1.3, z: 1.2, intensity: 1.9 })),
+				btn('+ Cut', () => addEmitter({ type: 'dir', az: -1.4, el: 0, intensity: -0.65, spec: 0 })),
 			]),
+			el('div', { className: 'btns btns-3' }, [
+				btn('+ Strip', () => addEmitter({ type: 'strip', az: 1.1, el: 0.4, span: 1.3, intensity: 1.2 })),
+				btn('+ Ring', () => addEmitter({ type: 'ring', az: 0.1, el: 0.25, span: 1.1, intensity: 1.2 })),
+				btn('+ Scan', () => addEmitter({ type: 'scan', az: 0, el: 0.98, intensity: 1.7, motion: 'scan', rate: 0.3 })),
+			]),
+			el('div', { className: 'btns btns-4' }, [emSoloBtn, emMuteBtn, emDupBtn, emDelBtn]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Type' }), emTypeSel, el('output')]),
+			emControl('intensity', 'Intensity', -2.5, 3.5, 0.05),
+			emControl('az', 'Azimuth', -3.14, 3.14, 0.02, ['dir', 'strip', 'ring', 'scan']),
+			emControl('el', 'Elevation', -1, 1, 0.02, ['dir', 'strip', 'ring', 'scan']),
+			emControl('x', 'Pos X', -2.5, 2.5, 0.05, ['point', 'spot']),
+			emControl('y', 'Pos Y', -2.5, 2.5, 0.05, ['point', 'spot']),
+			emControl('z', 'Pos Z', -2.5, 2.5, 0.05, ['point', 'spot']),
+			emControl('x', 'Plane Off', -1.5, 1.5, 0.02, ['scan']),
+			emControl('thick', 'Band Width', 0.03, 0.8, 0.01, ['scan']),
+			emControl('wrap', 'Soft Wrap', 0, 1, 0.02, ['dir', 'point', 'spot', 'strip', 'ring']),
+			emControl('spec', 'Spec Wt', 0, 2, 0.05, ['dir', 'point', 'spot', 'strip', 'ring']),
+			emControl('radius', 'Falloff R', 0.4, 5, 0.1, ['point', 'spot']),
+			emControl('cone', 'Cone Ang', 0.12, 1.4, 0.02, ['spot']),
+			emControl('soft', 'Penumbra', 0.05, 1, 0.02, ['spot']),
+			emControl('span', 'Span / Rad', 0.2, 2.2, 0.05, ['strip', 'ring']),
+		]);
+
+		// --- Optics Sub-Tab ---
+		const opticsPane = el('div', {}, [
+			addControl(select('light.diffuse', 'Diffuse', DIFFUSE_MODELS)),
+			addControl(range('light.roughness', 'Roughness', 0, 1, 0.02)),
+			addControl(range('light.toonSteps', 'Toon Bands', 2, 10, 1)),
+			addControl(range('light.toonSoft', 'Toon Edge', 0.01, 0.5, 0.01)),
+			addControl(range('light.specular', 'Specular', 0, 2.5, 0.05)),
+			addControl(range('light.specPower', 'Gloss Exp', 2, 80, 1)),
+			addControl(range('light.aniso', 'Anisotropy', -0.9, 0.9, 0.05)),
+			addControl(range('light.rim', 'Rim Halo', 0, 2.5, 0.05)),
+			addControl(range('light.rimPower', 'Rim Falloff', 0.5, 6, 0.1)),
+			addControl(check('light.rimInvert', 'Dark Contour')),
+			addControl(range('light.sss', 'Backlit SSS', 0, 1.8, 0.05)),
+			addControl(range('light.sky', 'Sky Fill', 0, 1.2, 0.02)),
+			addControl(range('light.ground', 'Ground Fill', 0, 1.2, 0.02)),
+			addControl(range('light.horizon', 'Horizon Tilt', -1.5, 1.5, 0.05)),
+			addControl(range('light.fog', 'Depth Fog', 0, 1.2, 0.02)),
+			addControl(check('light.fogInvert', 'Mist White')),
+			addControl(select('light.normalMode', 'Normals', NORMAL_MODES)),
+			addControl(range('light.normalJitter', 'Facet Jitter', 0, 0.8, 0.02)),
+			addControl(select('light.toneMap', 'Tone Curve', TONE_MAPS)),
+			addControl(range('light.solarize', 'Solarize Pt', 0.15, 0.95, 0.02)),
+		]);
+
+		// --- Animate Sub-Tab ---
+		const emMotSel = el('select');
+		LIGHT_MOTIONS.forEach((m) => emMotSel.append(el('option', { value: m, textContent: m })));
+		emMotSel.addEventListener('change', () => editEmitter((em) => (em.motion = emMotSel.value), true));
+		syncers.push((p) => {
+			const em = p.light.rig[clamp(studio.selectedLight, 0, Math.max(0, p.light.rig.length - 1))];
+			if (em) emMotSel.value = em.motion;
+		});
+
+		const loopSyncBtn = btn('Loop Sync: Off', () => {
+			const cur = fx.getPreset().light.loopSec;
+			updateScene({ light: { loopSec: cur > 0 ? 0 : studio.loopSec } }, true);
+		});
+		syncers.push((p) => {
+			loopSyncBtn.textContent = p.light.loopSec > 0 ? 'Loop Sync: ' + p.light.loopSec + 's' : 'Loop Sync: Off';
+			loopSyncBtn.classList.toggle('active', p.light.loopSec > 0);
+		});
+
+		const lfoRack = el('div');
+		let lastLfoSig = '';
+		const editLfo = (idx, mutate, imm) => {
+			const p = fx.getPreset();
+			const lfos = p.light.lfos.map((l) => Object.assign({}, l));
+			if (!lfos[idx]) return;
+			mutate(lfos[idx], lfos);
+			updateScene({ light: { on: true, lfos } }, !!imm);
+		};
+		const renderLfos = (lfos) => {
+			const sig = lfos.map((l) => l.target + ':' + l.wave).join('|') + '#' + lfos.length;
+			if (sig === lastLfoSig) return;
+			lastLfoSig = sig;
+			lfoRack.innerHTML = '';
+			if (!lfos.length) {
+				lfoRack.append(el('p', { className: 'hint', textContent: 'No LFO modulators active. Add one to pulse, strobe, or flicker any light parameter.' }));
+				return;
+			}
+			lfos.forEach((lfo, idx) => {
+				const tSel = el('select');
+				LFO_TARGETS.forEach((t) => tSel.append(el('option', { value: t, textContent: t, selected: t === lfo.target })));
+				tSel.addEventListener('change', () => editLfo(idx, (o) => (o.target = tSel.value), true));
+				const wSel = el('select');
+				LFO_WAVES.forEach((w) => wSel.append(el('option', { value: w, textContent: w, selected: w === lfo.wave })));
+				wSel.addEventListener('change', () => editLfo(idx, (o) => (o.wave = wSel.value), true));
+
+				const rIn = el('input', { type: 'range', min: 0.05, max: 5, step: 0.05, value: lfo.rate });
+				const rOut = el('output', { textContent: Number(lfo.rate).toFixed(2) });
+				wireLocalRange(rIn, rOut, 0.25, (v) => v.toFixed(2), (v) => editLfo(idx, (o) => (o.rate = v), false), (v) => editLfo(idx, (o) => (o.rate = v), true));
+
+				const dIn = el('input', { type: 'range', min: -1.5, max: 1.5, step: 0.05, value: lfo.depth });
+				const dOut = el('output', { textContent: Number(lfo.depth).toFixed(2) });
+				wireLocalRange(dIn, dOut, 0.35, (v) => v.toFixed(2), (v) => editLfo(idx, (o) => (o.depth = v), false), (v) => editLfo(idx, (o) => (o.depth = v), true));
+
+				const pIn = el('input', { type: 'range', min: 0, max: 1, step: 0.02, value: lfo.phase });
+				const pOut = el('output', { textContent: Number(lfo.phase).toFixed(2) });
+				wireLocalRange(pIn, pOut, 0, (v) => v.toFixed(2), (v) => editLfo(idx, (o) => (o.phase = v), false), (v) => editLfo(idx, (o) => (o.phase = v), true));
+
+				lfoRack.append(
+					el('div', { className: 'lfo-card' }, [
+						el('div', { className: 'lfo-head' }, [
+							tSel,
+							wSel,
+							btn('×', () => editLfo(idx, (_, arr) => arr.splice(idx, 1), true)),
+						]),
+						el('label', { className: 'row' }, [el('span', { textContent: 'Rate Hz' }), rIn, rOut]),
+						el('label', { className: 'row' }, [el('span', { textContent: 'Depth' }), dIn, dOut]),
+						el('label', { className: 'row' }, [el('span', { textContent: 'Phase' }), pIn, pOut]),
+					])
+				);
+			});
+		};
+		syncers.push((p) => renderLfos(p.light.lfos));
+
+		const animPane = el('div', {}, [
+			el('p', { className: 'hint', textContent: 'Motion driver for selected light #' + (studio.selectedLight + 1) + ' (select light in Rig or Gizmo).' }),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Path' }), emMotSel, el('output')]),
+			emControl('rate', 'Rate Hz', -2, 2, 0.02),
+			emControl('rateY', 'Rate Y Hz', -2, 2, 0.02),
+			emControl('amp', 'Amp X', 0, 3.14, 0.05),
+			emControl('ampY', 'Amp Y', 0, 1.5, 0.05),
+			emControl('phase', 'Phase', -3.14, 3.14, 0.05),
+			el('div', { className: 'btns' }, [
+				loopSyncBtn,
+				btn('Reset Clock', () => fx.resetLightTime()),
+			]),
+			el('div', { className: 'btns' }, [
+				btn('+ Add LFO', () => {
+					const p = fx.getPreset();
+					if (p.light.lfos.length >= 8) return note('Max 8 LFOs');
+					const lfos = p.light.lfos.map((l) => Object.assign({}, l));
+					lfos.push({ target: 'exposure', wave: 'sine', rate: 0.35, depth: 0.4, phase: 0 });
+					updateScene({ light: { on: true, lfos } }, true);
+				}, { className: 'primary' }),
+				btn('Clear LFOs', () => updateScene({ light: { lfos: [] } }, true)),
+			]),
+			lfoRack,
+		]);
+
+		// --- FX Sub-Tab ---
+		const exprArea = el('textarea', { spellcheck: false, placeholder: 'Zero-eval math shader, e.g. lit * (0.6 + 0.4 * sin(x*10 + t*3))' });
+		const exprStat = el('div', { className: 'status-line' });
+		exprArea.addEventListener('input', () => updateScene({ light: { on: true, expr: exprArea.value } }, false));
+		syncers.push((p) => {
+			if (document.activeElement !== exprArea) exprArea.value = p.light.expr;
+			const ls = fx.lightState();
+			if (ls.err) {
+				exprStat.textContent = ls.err;
+				exprStat.classList.add('err');
+			} else if (ls.ops > 0) {
+				exprStat.textContent = 'VM OK · ' + ls.ops + '/' + ls.maxOps + ' ops · ' + (ls.spatial ? 'spatial' : 'octahedral');
+				exprStat.classList.remove('err');
+			} else {
+				exprStat.textContent = 'Vars: x y z nx ny nz d t lit i n · sin cos abs pow clamp mix smoothstep noise';
+				exprStat.classList.remove('err');
+			}
+		});
+
+		const fxPane = el('div', {}, [
+			addControl(range('light.bloomBoost', 'Spec Bloom', 0, 1.8, 0.05)),
+			addControl(range('light.bloomThresh', 'Bloom Thresh', 0.3, 2, 0.05)),
+			addControl(select('light.gobo.type', 'Gobo Mask', GOBO_TYPES)),
+			addControl(range('light.gobo.strength', 'Gobo Mix', 0, 1, 0.02)),
+			addControl(range('light.gobo.scale', 'Gobo Scale', 1, 18, 0.2)),
+			addControl(range('light.gobo.angle', 'Gobo Angle', -3.14, 3.14, 0.05)),
+			addControl(range('light.gobo.sharp', 'Gobo Sharp', 0.05, 1, 0.02)),
+			addControl(range('light.gobo.speed', 'Gobo Scroll', -2, 2, 0.02)),
+			addControl(range('light.gobo.phase', 'Gobo Phase', -3.14, 3.14, 0.05)),
+			el('div', { className: 'sec-head', style: 'margin-top:8px' }, [
+				el('span', { textContent: 'Custom Light Shader (Zero-Eval)' }),
+				btn('Clear', () => updateScene({ light: { expr: '' } }, true)),
+			]),
+			exprArea,
+			exprStat,
+			el(
+				'div',
+				{ className: 'btns' },
+				Object.keys(LIGHT_SHADER_SNIPPETS).map((name) =>
+					btn(name, () => updateScene({ light: { on: true, expr: LIGHT_SHADER_SNIPPETS[name] } }, true))
+				)
+			),
+		]);
+
+		// --- Presets Sub-Tab ---
+		const presetGroups = ['Studio', 'Cinematic', 'Kinetic'];
+		const presetBlocks = presetGroups.map((grp) =>
+			sec(grp, [
+				el(
+					'div',
+					{ className: 'btns' },
+					Object.keys(LIGHT_PRESETS)
+						.filter((k) => LIGHT_PRESETS[k].group === grp)
+						.map((name) => btn(name, () => applyLightPreset(LIGHT_PRESETS[name])))
+				),
+			])
+		);
+		const presetsPane = el('div', {}, [
+			el('div', { className: 'btns btns-3' }, [
+				btn('New Studio', () => generateLightRig('studio'), { className: 'primary' }),
+				btn('New Kinetic', () => generateLightRig('kinetic')),
+				btn('Mutate', () => generateLightRig('mutate')),
+			]),
+			...presetBlocks,
+		]);
+
+		Object.assign(lightSubPanes, { Rig: rigPane, Optics: opticsPane, Animate: animPane, FX: fxPane, Presets: presetsPane });
+
+		pane.append(
 			sec(
-				'Studio Lighting Rig',
+				'Master Lighting',
 				[
-					el(
-						'div',
-						{ className: 'btns' },
-						Object.keys(LIGHT_PRESETS).map((name) => btn(name, () => updateScene({ light: LIGHT_PRESETS[name] }, true)))
-					),
-					addControl(select('light.mode', 'Mode', LIGHT_MODES)),
-					addControl(range('light.angle', 'Azimuth', -3.14, 3.14, 0.02)),
-					addControl(range('light.height', 'Elevation', -1, 1, 0.02)),
-					addControl(range('light.speed', 'Orbit Speed', -3, 3, 0.05)),
-					addControl(range('light.strength', 'Key Strength', 0, 2, 0.05)),
-					addControl(range('light.ambient', 'Ambient', 0, 1, 0.05)),
-					addControl(range('light.rim', 'Rim Halo', 0, 1.5, 0.05)),
-					addControl(range('light.specular', 'Specular', 0, 1.5, 0.05)),
-				],
-				btn('Gizmo (L)', () => setTool('light'))
+					el('div', { className: 'light-head' }, [
+						sphere,
+						el('div', {}, [
+							el('div', { className: 'btns' }, [onBtn, btn('Gizmo (L)', () => setTool('light'))]),
+							el('div', { className: 'btns' }, [pauseLBtn, btn('Mutate', () => generateLightRig('mutate'))]),
+						]),
+					]),
+					addControl(range('light.exposure', 'Exposure', 0.2, 2.5, 0.05)),
+					addControl(range('light.yaw', 'Rig Yaw', -3.14, 3.14, 0.02)),
+					addControl(range('light.pitch', 'Rig Pitch', -1.4, 1.4, 0.02)),
+					addControl(range('light.speed', 'Anim Speed', 0, 3, 0.05)),
+					subNav,
+					rigPane,
+					opticsPane,
+					animPane,
+					fxPane,
+					presetsPane,
+				]
 			)
 		);
+		setLightSubTab('Rig');
 		return pane;
 	}
 
@@ -2345,6 +3067,7 @@
 			Create: buildCreateTab,
 			Arrange: buildArrangeTab,
 			Look: buildLookTab,
+			Light: buildLightTab,
 			Motion: buildMotionTab,
 			Export: buildExportTab,
 		};
@@ -2368,7 +3091,8 @@
 		const s = fx.stats();
 		const aspectTag = studio.aspect === 'fill' ? '' : ' · ' + studio.aspect;
 		stats.textContent = Math.round(s.fps) + ' fps · ' + s.n + ' pts' + aspectTag + ' · ' + s.w + '×' + s.h;
-		if (studio.showBounds) renderOverlay();
+		if (studio.showBounds || studio.tool === 'light') renderOverlay();
+		if (studio.activeTab === 'Light') renderMatcapSphere();
 	}, STATS_MS);
 
 	buildTopbar();
