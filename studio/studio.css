@@ -1,0 +1,142 @@
+:root {
+	color-scheme: dark;
+	--bg: #05060b;
+	--panel: #0e1018;
+	--line: #262b3d;
+	--text: #d7dcf0;
+	--muted: #8a93b2;
+	--accent: #5ad1ff;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	height: 100%;
+	overflow: hidden;
+	background: var(--bg);
+	color: var(--text);
+	font: 13px/1.4 system-ui, sans-serif;
+}
+
+#stage {
+	position: fixed;
+	inset: 0;
+}
+
+#stats {
+	position: fixed;
+	left: 12px;
+	bottom: 10px;
+	color: var(--muted);
+	font-size: 12px;
+	pointer-events: none;
+}
+
+#panel {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: min(300px, 90vw);
+	padding: 12px;
+	overflow-y: auto;
+	background: var(--panel);
+	border-left: 1px solid var(--line);
+}
+
+.hide-ui #panel,
+.hide-ui #stats {
+	display: none;
+}
+
+h1 {
+	margin: 0 0 8px;
+	font-size: 16px;
+	letter-spacing: 0.02em;
+}
+
+details {
+	border-top: 1px solid var(--line);
+	padding: 8px 0;
+}
+
+summary {
+	cursor: pointer;
+	color: var(--accent);
+	font-weight: 600;
+}
+
+.row {
+	display: grid;
+	grid-template-columns: 84px 1fr 44px;
+	gap: 6px;
+	align-items: center;
+	margin: 6px 0;
+}
+
+.row span {
+	color: var(--muted);
+}
+
+.row input[type='range'],
+.row select,
+.row input[type='number'] {
+	width: 100%;
+}
+
+.row input[type='checkbox'] {
+	justify-self: start;
+}
+
+.row output {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+}
+
+select,
+input[type='number'],
+button {
+	background: #171a26;
+	color: var(--text);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 5px 8px;
+	font: inherit;
+}
+
+button {
+	cursor: pointer;
+}
+
+button:hover {
+	border-color: var(--accent);
+}
+
+.btns {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.toast {
+	position: fixed;
+	left: 12px;
+	top: 12px;
+	padding: 6px 12px;
+	background: var(--panel);
+	border: 1px solid var(--accent);
+	border-radius: 6px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.2s;
+}
+
+.toast.show {
+	opacity: 1;
+}
