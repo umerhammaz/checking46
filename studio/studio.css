@@ -515,6 +515,19 @@ input[type='range']::-moz-range-thumb {
 	background: var(--surface);
 }
 
+.row.locked {
+	opacity: 0.45;
+}
+
+.row.locked output {
+	cursor: default;
+}
+
+.row.locked output:hover {
+	color: var(--muted);
+	background: transparent;
+}
+
 select,
 input[type='number'],
 input[type='text'],

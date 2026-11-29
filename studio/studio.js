@@ -13,7 +13,7 @@
 			  };
 	if (typeof createShapeImporters !== 'function') {
 		const impScript = document.createElement('script');
-		impScript.src = 'shapes/importers.js?v=1.05';
+		impScript.src = 'shapes/importers.js?v=1.06';
 		impScript.onload = () => {
 			if (typeof createShapeImporters === 'function') IMPORTERS = createShapeImporters();
 		};
@@ -202,6 +202,7 @@
 		center: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
 		bounds: '<rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="1.5"/>',
 		hide: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
+		lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 		alignL: '<path d="M4 3v18M8 7h10v3H8zM8 14h7v3H8z"/>',
 		alignCH: '<path d="M12 3v18M6 7h12v3H6zM8 14h8v3H8z"/>',
 		alignR: '<path d="M20 3v18M6 7h10v3H6zM9 14h7v3H9z"/>',
@@ -216,6 +217,7 @@
 		wheelZoom: true,
 		guideMode: 'off',
 		snap: true,
+		posLocked: false,
 		alignRef: 'bounds',
 		safeMargin: 0,
 		arrowMode: 'screen',
@@ -575,12 +577,12 @@
 	function resetFraming() {
 		fx.resetYaw();
 		updateScene({
-			render: { x: 0, y: 0, z: 0, zoom: 1 },
+			render: studio.posLocked ? { zoom: 1 } : { x: 0, y: 0, z: 0, zoom: 1 },
 			motion: { yaw: 0, tilt: FX.defaults.motion.tilt },
 			mods: { cut: 0, cutAngle: 0 },
 		}, true);
 		showHud(true);
-		note('Framing reset');
+		note(studio.posLocked ? 'View reset (position locked)' : 'Framing reset');
 	}
 
 	function getRefOffset() {
@@ -592,6 +594,10 @@
 	}
 
 	function alignAction(axis, target) {
+		if (studio.posLocked) {
+			note('Position locked (P)');
+			return;
+		}
 		const p = fx.getPreset();
 		const ref = getRefOffset();
 		const edge = 0.5 - studio.safeMargin;
@@ -619,6 +625,10 @@
 	}
 
 	function anchorPlace(ax, ay) {
+		if (studio.posLocked) {
+			note('Position locked (P)');
+			return;
+		}
 		const ref = getRefOffset();
 		const edge = 0.5 - studio.safeMargin;
 		const tx = ax === 0 ? -ref.dx : ax < 0 ? -edge + (studio.alignRef === 'bounds' ? ref.hw - ref.dx : 0) : edge - (studio.alignRef === 'bounds' ? ref.hw + ref.dx : 0);
@@ -684,6 +694,7 @@
 		const isCentered = Math.abs(r.x + ref.dx) < 0.008 && Math.abs(r.y + ref.dy) < 0.008;
 		coordHud.innerHTML =
 			'<span>X ' + r.x.toFixed(2) + ' · Y ' + r.y.toFixed(2) + ' · Z ' + (r.z || 0).toFixed(2) + '</span>' +
+			(studio.posLocked ? '<span class="badge">LOCKED</span>' : '') +
 			(isCentered ? '<span class="badge">CENTERED</span>' : '');
 		coordHud.classList.add('show');
 		clearTimeout(hudTimer);
@@ -854,7 +865,7 @@
 		}
 		const swap = e.button === 2 || e.shiftKey;
 		const baseTool = studio.tool === 'orbit' ? 'orbit' : 'move';
-		const mode = swap ? (baseTool === 'move' ? 'orbit' : 'move') : baseTool;
+		const mode = studio.posLocked ? 'orbit' : swap ? (baseTool === 'move' ? 'orbit' : 'move') : baseTool;
 		const p = fx.getPreset();
 		grab = { x: e.clientX, y: e.clientY, mode, rawX: p.render.x, rawY: p.render.y };
 		frame.classList.add('dragging');
@@ -1045,6 +1056,10 @@
 	}
 
 	function nudgeAxis(dx, dy, dz, isTap) {
+		if (studio.posLocked) {
+			if (isTap) note('Position locked (P)');
+			return;
+		}
 		const p = fx.getPreset();
 		const ref = getRefOffset();
 		let nx = p.render.x + dx;
@@ -1199,6 +1214,7 @@
 			c: () => alignAction('both', 'center'),
 			w: () => nudgeAxis(0, 0, 0.05, true),
 			q: () => nudgeAxis(0, 0, -0.05, true),
+			p: togglePosLock,
 		};
 		const action = HOTKEYS[lower];
 		if (!action) return;
@@ -1447,6 +1463,13 @@
 		note('Snap: ' + (studio.snap ? 'On' : 'Off'));
 	}
 
+	function togglePosLock() {
+		studio.posLocked = !studio.posLocked;
+		syncStudioUI();
+		showHud(true);
+		note(studio.posLocked ? 'Position locked · drag orbits 3D' : 'Position unlocked');
+	}
+
 	function toggleBounds() {
 		studio.showBounds = !studio.showBounds;
 		renderOverlay();
@@ -1492,6 +1515,7 @@
 		['Light Gizmo', 'L'],
 		['Cycle Guides', 'G'],
 		['Toggle Snap', 'S'],
+		['Lock Position', 'P'],
 		['Center Both', '0 / C'],
 		['Nudge X/Y/Z', 'Arrows'],
 		['Coarse / Fine', 'Shift / Cmd'],
@@ -1537,7 +1561,7 @@
 	function attachScrub(out, input, onValue) {
 		out.title = 'Drag to scrub · Double-click to reset';
 		out.addEventListener('pointerdown', (e) => {
-			if (e.button !== 0) return;
+			if (e.button !== 0 || input.disabled) return;
 			e.preventDefault();
 			const startX = e.clientX;
 			const startVal = Number(input.value);
@@ -1631,6 +1655,7 @@
 		});
 		if (isRange) {
 			const resetDefault = () => {
+				if (input.disabled) return;
 				const def = get(FX.defaults, spec.path);
 				input.value = def;
 				commit(def, true);
@@ -1688,7 +1713,7 @@
 		});
 
 		topbar.append(
-			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.05' })]),
+			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.06' })]),
 			aspectPills,
 			el('div', { className: 'top-group' }, [
 				undoBtn,
@@ -1719,6 +1744,7 @@
 
 		const guidesB = iconBtn('guides', 'Cycle Guides (G)', cycleGuides);
 		const snapB = iconBtn('snap', 'Magnetic Snap (S)', toggleSnap);
+		const lockB = iconBtn('lock', 'Lock Position (P)', togglePosLock);
 		const centerB = iconBtn('center', 'Center Both (0)', () => alignAction('both', 'center'));
 		const boundsB = iconBtn('bounds', 'Visual Bounds Box', toggleBounds);
 		const hideB = iconBtn('hide', 'Hide UI (H)', toggleUi);
@@ -1726,9 +1752,10 @@
 		studioSyncers.push(() => {
 			guidesB.classList.toggle('active', studio.guideMode !== 'off');
 			snapB.classList.toggle('active', studio.snap);
+			lockB.classList.toggle('active', studio.posLocked);
 			boundsB.classList.toggle('active', studio.showBounds);
 		});
-		rail.append(guidesB, snapB, centerB, boundsB, el('div', { className: 'rail-sep' }), hideB);
+		rail.append(guidesB, snapB, lockB, centerB, boundsB, el('div', { className: 'rail-sep' }), hideB);
 	}
 
 	function buildCreateTab() {
@@ -2102,11 +2129,23 @@
 		const wheelChk = el('input', { type: 'checkbox', checked: studio.wheelZoom });
 		wheelChk.addEventListener('input', () => (studio.wheelZoom = wheelChk.checked));
 
+		const posXRow = addControl(range('render.x', 'Pos X', -POS_LIMIT, POS_LIMIT, 0.01));
+		const posYRow = addControl(range('render.y', 'Pos Y', -POS_LIMIT, POS_LIMIT, 0.01));
+		const posZRow = addControl(range('render.z', 'Depth Z', -Z_LIMIT, Z_LIMIT, 0.05));
+		const posRows = [posXRow, posYRow, posZRow];
+		const lockPosBtn = btn('Lock Pos (P)', togglePosLock);
+
 		studioSyncers.push(() => {
 			guideSel.value = studio.guideMode;
 			snapChk.checked = studio.snap;
 			arrScreen.classList.toggle('active', studio.arrowMode === 'screen');
 			arrDepth.classList.toggle('active', studio.arrowMode === 'depth');
+			lockPosBtn.classList.toggle('active', studio.posLocked);
+			lockPosBtn.textContent = studio.posLocked ? 'Unlock Pos (P)' : 'Lock Pos (P)';
+			posRows.forEach((row) => {
+				row.classList.toggle('locked', studio.posLocked);
+				row.querySelector('input').disabled = studio.posLocked;
+			});
 		});
 
 		pane.append(
@@ -2120,15 +2159,15 @@
 				anchorGrid,
 			]),
 			sec('Transform & 3D Depth', [
-				addControl(range('render.x', 'Pos X', -POS_LIMIT, POS_LIMIT, 0.01)),
-				addControl(range('render.y', 'Pos Y', -POS_LIMIT, POS_LIMIT, 0.01)),
-				addControl(range('render.z', 'Depth Z', -Z_LIMIT, Z_LIMIT, 0.05)),
+				posXRow,
+				posYRow,
+				posZRow,
 				addControl(range('render.zoom', 'Scale', ZOOM_MIN, ZOOM_MAX, 0.05)),
 				addControl(range('motion.yaw', 'Yaw', -3.14, 3.14, 0.02)),
 				addControl(range('motion.tilt', 'Tilt', -TILT_LIMIT, TILT_LIMIT, 0.02)),
 				addControl(range('mods.cut', 'Half-Cut', 0, 0.95, 0.01)),
 				addControl(range('mods.cutAngle', 'Cut Angle', -3.14, 3.14, 0.02)),
-				el('div', { className: 'btns' }, [btn('Reset Frame', resetFraming), btn('Slice Tool (K)', () => setTool('slice'))]),
+				el('div', { className: 'btns btns-3' }, [lockPosBtn, btn('Reset Frame', resetFraming), btn('Slice Tool (K)', () => setTool('slice'))]),
 			]),
 			sec('Guides, Snap & Arrows · Studio Only', [
 				el('p', { className: 'hint', textContent: 'Hold Arrows to glide; Shift=fast, Cmd/Ctrl=fine, Alt=suspend snap.' }),
