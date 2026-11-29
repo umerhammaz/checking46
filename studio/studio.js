@@ -13,7 +13,7 @@
 			  };
 	if (typeof createShapeImporters !== 'function') {
 		const impScript = document.createElement('script');
-		impScript.src = 'shapes/importers.js?v=1.04';
+		impScript.src = 'shapes/importers.js?v=1.05';
 		impScript.onload = () => {
 			if (typeof createShapeImporters === 'function') IMPORTERS = createShapeImporters();
 		};
@@ -507,7 +507,36 @@
 		restoreHistory('Redo');
 	}
 
+	function prepareStage(kind, forcePose) {
+		const p = fx.getPreset();
+		const patch = {};
+		if (kind === 'draw') {
+			fx.resetYaw();
+			return {
+				motion: { swirl: 0, wave: 0, pulse: 0, yaw: 0, tilt: 0, spin: 0 },
+				render: { x: 0, y: 0, z: 0, zoom: 1, trail: 0 },
+				mods: { cut: 0 },
+			};
+		}
+		if (kind === 'flat') {
+			if (forcePose || p.shape !== 'cloud' || Math.abs(p.motion.swirl) > 0.01) {
+				fx.resetYaw();
+				patch.motion = { swirl: 0, wave: 0, pulse: 0, yaw: 0, tilt: 0, spin: 0.12 };
+				patch.render = { trail: 0.12 };
+				patch.mods = { cut: 0 };
+			}
+			return patch;
+		}
+		if (Math.abs(p.motion.swirl) > 0.01) patch.motion = { swirl: 0 };
+		if (p.mods.cut > 0) patch.mods = { cut: 0 };
+		return patch;
+	}
+
 	function updateScene(patch, immediateHist) {
+		const prev = fx.getPreset();
+		if (prev.shape === 'blackhole' && patch.shape && patch.shape !== 'blackhole' && !(patch.motion && 'swirl' in patch.motion)) {
+			patch = FX.merge({ motion: { swirl: 0 } }, patch);
+		}
 		fx.set(patch);
 		const cur = fx.getPreset().shape;
 		if (cur !== 'formula' && cur !== 'sdf' && cur !== 'cloud') lastLibShape = cur;
@@ -519,6 +548,7 @@
 	function applyPreset(patch) {
 		strokes = [];
 		renderDrawPreview();
+		fx.resetYaw();
 		updateScene(FX.merge(FX.clone(FX.defaults), sanitizePreset(patch)), true);
 	}
 
@@ -543,6 +573,7 @@
 	}
 
 	function resetFraming() {
+		fx.resetYaw();
 		updateScene({
 			render: { x: 0, y: 0, z: 0, zoom: 1 },
 			motion: { yaw: 0, tilt: FX.defaults.motion.tilt },
@@ -969,24 +1000,24 @@
 			studio.svgOpts.markup = markup;
 			const cloud = await IMPORTERS.fromSvg(markup, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
 			if (cloud) {
-				updateScene({ shape: 'cloud', cloud }, true);
+				updateScene(FX.merge(prepareStage('flat', true), { shape: 'cloud', cloud }), true);
 				note('Imported SVG · ' + sizeOf(cloud));
 			} else note('Could not parse SVG');
 		} else if (name.endsWith('.obj') || name.endsWith('.stl')) {
 			const cloud = await IMPORTERS.fromMeshFile(file, { count: studio.cloudBudget });
 			if (cloud) {
-				updateScene({ shape: 'cloud', cloud }, true);
+				updateScene(FX.merge(prepareStage('3d'), { shape: 'cloud', cloud }), true);
 				note('Imported 3D mesh · ' + sizeOf(cloud));
 			} else note('Empty 3D mesh');
 		} else if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
 			studio.imgOpts.file = file;
-			await resampleImage();
+			await resampleImage(true);
 		} else {
 			note('Unsupported file: ' + file.name);
 		}
 	}
 
-	async function resampleImage() {
+	async function resampleImage(fresh) {
 		if (!studio.imgOpts.file) return;
 		const cloud = await IMPORTERS.fromImage(studio.imgOpts.file, {
 			count: studio.cloudBudget,
@@ -996,7 +1027,7 @@
 			invert: studio.imgOpts.invert,
 		});
 		if (cloud) {
-			updateScene({ shape: 'cloud', cloud }, true);
+			updateScene(FX.merge(prepareStage('flat', !!fresh), { shape: 'cloud', cloud }), true);
 			note('Image sampled · ' + sizeOf(cloud));
 		} else note('No bright pixels above threshold');
 	}
@@ -1393,7 +1424,10 @@
 		frame.classList.toggle('tool-draw', tool === 'draw');
 		frame.classList.toggle('tool-slice', tool === 'slice');
 		frame.classList.toggle('tool-light', tool === 'light');
-		if (tool === 'draw') setSourceTab('Draw');
+		if (tool === 'draw') {
+			if (studio.sourceTab !== 'Draw') setSourceTab('Draw');
+			updateScene(prepareStage('draw'), true);
+		}
 		renderDrawPreview();
 		renderOverlay();
 		syncStudioUI();
@@ -1433,9 +1467,14 @@
 			if (sourcePanes[s]) sourcePanes[s].style.display = s === name ? 'block' : 'none';
 			if (sourceBtns[s]) sourceBtns[s].classList.toggle('active', s === name);
 		});
+		if (name === 'Draw' && studio.tool !== 'draw') {
+			setTool('draw');
+			return;
+		}
+		if (name !== 'Draw' && studio.tool === 'draw') setTool('move');
 		const cur = fx.getPreset().shape;
-		if (name === 'Formula' && cur !== 'formula') updateScene({ shape: 'formula' }, true);
-		else if (name === 'SDF' && cur !== 'sdf') updateScene({ shape: 'sdf' }, true);
+		if (name === 'Formula' && cur !== 'formula') updateScene(FX.merge(prepareStage('3d'), { shape: 'formula' }), true);
+		else if (name === 'SDF' && cur !== 'sdf') updateScene(FX.merge(prepareStage('3d'), { shape: 'sdf' }), true);
 		else if (name === 'Library' && (cur === 'formula' || cur === 'sdf' || cur === 'cloud')) updateScene({ shape: lastLibShape }, true);
 	}
 
@@ -1649,7 +1688,7 @@
 		});
 
 		topbar.append(
-			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.04' })]),
+			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.05' })]),
 			aspectPills,
 			el('div', { className: 'top-group' }, [
 				undoBtn,
@@ -1722,10 +1761,26 @@
 		const svgArea = el('textarea', { placeholder: 'Paste <svg>...</svg> markup or drop .svg on canvas' });
 		const svgMode = el('select');
 		['fill', 'outline'].forEach((m) => svgMode.append(el('option', { value: m, textContent: m })));
+		const rebuildSvg = async (fresh) => {
+			const raw = svgArea.value.trim() || studio.svgOpts.markup;
+			if (!raw) return false;
+			studio.svgOpts.markup = raw;
+			const cloud = await IMPORTERS.fromSvg(raw, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
+			if (cloud) {
+				updateScene(FX.merge(prepareStage('flat', !!fresh), { shape: 'cloud', cloud }), true);
+				note('SVG built · ' + sizeOf(cloud));
+				return true;
+			}
+			note('Invalid SVG markup');
+			return false;
+		};
 		const svgDepth = el('input', { type: 'range', min: 0, max: 0.8, step: 0.02, value: studio.svgOpts.depth });
 		const svgDepthOut = el('output', { textContent: studio.svgOpts.depth.toFixed(2) });
-		wireLocalRange(svgDepth, svgDepthOut, 0.18, (v) => v.toFixed(2), (v) => (studio.svgOpts.depth = v));
-		svgMode.addEventListener('input', () => (studio.svgOpts.mode = svgMode.value));
+		wireLocalRange(svgDepth, svgDepthOut, 0.18, (v) => v.toFixed(2), (v) => (studio.svgOpts.depth = v), () => rebuildSvg(false));
+		svgMode.addEventListener('change', () => {
+			studio.svgOpts.mode = svgMode.value;
+			rebuildSvg(false);
+		});
 		const svgFile = el('input', { type: 'file', accept: '.svg', style: 'display:none' });
 		svgFile.addEventListener('change', () => {
 			if (svgFile.files[0]) ingestFile(svgFile.files[0]);
@@ -1736,14 +1791,8 @@
 			el('label', { className: 'row' }, [el('span', { textContent: 'Extrude' }), svgDepth, svgDepthOut]),
 			el('div', { className: 'btns' }, [
 				btn('Build SVG', async () => {
-					const raw = svgArea.value.trim() || studio.svgOpts.markup;
-					if (!raw) return note('Paste SVG markup first');
-					studio.svgOpts.markup = raw;
-					const cloud = await IMPORTERS.fromSvg(raw, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
-					if (cloud) {
-						updateScene({ shape: 'cloud', cloud }, true);
-						note('SVG built · ' + sizeOf(cloud));
-					} else note('Invalid SVG markup');
+					if (!(svgArea.value.trim() || studio.svgOpts.markup)) return note('Paste SVG markup first');
+					await rebuildSvg(true);
 				}, { className: 'primary' }),
 				btn('Upload .svg', () => svgFile.click()),
 			]),
@@ -1775,7 +1824,7 @@
 			const run = () => {
 				const cloud = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
 				if (cloud) {
-					updateScene({ shape: 'cloud', cloud }, !!immediate);
+					updateScene(FX.merge(prepareStage('flat', false), { shape: 'cloud', cloud }), !!immediate);
 					if (immediate) note('Typography built · ' + sizeOf(cloud));
 				}
 			};
@@ -1783,6 +1832,7 @@
 			if (immediate) run();
 			else textTimer = setTimeout(run, 80);
 		};
+		textArea.addEventListener('input', () => buildText(false));
 		wireLocalRange(textDepth, textDepthOut, 0.22, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));
 		wireLocalRange(textTrack, textTrackOut, 0, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));
 		wireLocalRange(textCurve, textCurveOut, 0, (v) => v.toFixed(2), () => buildText(false), () => buildText(true));

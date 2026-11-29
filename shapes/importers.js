@@ -71,6 +71,7 @@ function createShapeImporters() {
 		const lumAt = (x, y) => {
 			if (x < 0 || y < 0 || x >= w || y >= h) return 0;
 			const k = (y * w + x) * 4;
+			if (opts.useAlpha) return data[k + 3];
 			const a = data[k + 3] / 255;
 			return (LUMA_R * data[k] + LUMA_G * data[k + 1] + LUMA_B * data[k + 2]) * a;
 		};
@@ -177,17 +178,6 @@ function createShapeImporters() {
 					return;
 				}
 			}
-			const style = node.getAttribute('style') || '';
-			const fillNone = node.getAttribute('fill') === 'none' || /fill\s*:\s*none/i.test(style);
-			const hasStroke = (node.getAttribute('stroke') && node.getAttribute('stroke') !== 'none') || /stroke\s*:\s*(?!none)/i.test(style);
-			if (style) {
-				node.setAttribute(
-					'style',
-					style.replace(/(fill|stroke)\s*:\s*([^;]+)/gi, (m, prop, val) => (/none/i.test(val) ? m : prop + ':#ffffff'))
-				);
-			}
-			if (!fillNone) node.setAttribute('fill', '#ffffff');
-			if (hasStroke) node.setAttribute('stroke', '#ffffff');
 		});
 		if (!svg.getAttribute('xmlns')) svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
 		if (!svg.getAttribute('width') || !svg.getAttribute('height')) {
@@ -213,7 +203,7 @@ function createShapeImporters() {
 				const ctx = c.getContext('2d');
 				ctx.drawImage(img, 0, 0, c.width, c.height);
 				URL.revokeObjectURL(url);
-				resolve(sampleCanvasMask(c, { count: opts.count || 9000, depth: opts.depth !== undefined ? opts.depth : 0.18, mode: opts.mode || 'fill' }));
+				resolve(sampleCanvasMask(c, { count: opts.count || 9000, depth: opts.depth !== undefined ? opts.depth : 0.18, mode: opts.mode || 'fill', useAlpha: true }));
 			};
 			img.onerror = () => {
 				URL.revokeObjectURL(url);

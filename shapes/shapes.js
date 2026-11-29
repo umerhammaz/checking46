@@ -28,8 +28,8 @@ function createShapes() {
 	const AIZAWA_WARMUP = 200;
 	const AIZAWA_DT = 0.008;
 	const GYROID_STEPS = 8;
-	const SDF_STEPS = 10;
-	const SDF_RETRIES = 6;
+	const SDF_STEPS = 6;
+	const SDF_RETRIES = 3;
 	const SDF_EPS = 0.004;
 	const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 	const CLOUD_MAX = 4095;
@@ -73,9 +73,10 @@ function createShapes() {
 		const names = text.replace(FORMULA_NUMBER, '').match(FORMULA_IDENT) || [];
 		const bad = names.find((name) => !allowed.includes(name));
 		if (bad) return { fn: null, err: 'Unknown identifier: ' + bad };
-		const body = MATH_PRELUDE + ' try { return (' + text + '); } catch (e) { return 0; }';
+		// Evaluate helper definitions once at compile time rather than per particle call
+		const body = MATH_PRELUDE + ' return function(' + args + '){ try { return (' + text + '); } catch (e) { return 0; } };';
 		try {
-			return { fn: new Function(args, body), err: '' };
+			return { fn: new Function(body)(), err: '' };
 		} catch (e) {
 			return { fn: null, err: e.message || 'Syntax error' };
 		}
@@ -534,9 +535,9 @@ function createShapes() {
 						val = fn(x, y, z, p.a, p.b, p.c);
 						if (!isFinite(val)) break;
 						if (Math.abs(val) < 0.008) break;
-						const gx = (fn(x + SDF_EPS, y, z, p.a, p.b, p.c) - fn(x - SDF_EPS, y, z, p.a, p.b, p.c)) / (SDF_EPS * 2);
-						const gy = (fn(x, y + SDF_EPS, z, p.a, p.b, p.c) - fn(x, y - SDF_EPS, z, p.a, p.b, p.c)) / (SDF_EPS * 2);
-						const gz = (fn(x, y, z + SDF_EPS, p.a, p.b, p.c) - fn(x, y, z - SDF_EPS, p.a, p.b, p.c)) / (SDF_EPS * 2);
+						const gx = (fn(x + SDF_EPS, y, z, p.a, p.b, p.c) - val) / SDF_EPS;
+						const gy = (fn(x, y + SDF_EPS, z, p.a, p.b, p.c) - val) / SDF_EPS;
+						const gz = (fn(x, y, z + SDF_EPS, p.a, p.b, p.c) - val) / SDF_EPS;
 						const g2 = gx * gx + gy * gy + gz * gz;
 						if (g2 < 1e-6 || !isFinite(g2)) break;
 						const step = Math.max(-0.4, Math.min(0.4, val / g2));

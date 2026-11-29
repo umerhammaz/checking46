@@ -1057,6 +1057,10 @@ function createParticleFX(SHAPES) {
 				playing = false;
 			},
 			resize,
+			resetYaw() {
+				yaw = 0;
+				if (!playing) renderScene(0, ctx, rw, rh, false);
+			},
 			stats: () => ({ fps, n, w: rw, h: rh }),
 			bounds: () => Object.assign({}, lastBounds),
 			toSvg,
