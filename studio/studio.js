@@ -1,34 +1,41 @@
 (function () {
 	const FX = createParticleFX(createShapes());
+	const IMPORTERS = createShapeImporters();
 
 	const COLOR_MODES = ['index', 'radius', 'height', 'angle', 'random'];
 	const QUALITIES = ['potato', 'normal', 'ultra'];
 	const LIGHT_MODES = ['off', 'studio', 'dynamic', 'cursor'];
-	const ASPECTS = ['fill', '1:1', '16:9', '9:16', '4:3', '3:4', '21:9'];
+	const PARTICLE_STYLES = ['soft', 'halftone', 'crisp', 'cross'];
+	const ASPECTS = ['fill', '1:1', '4:5', '16:9', '9:16', '21:9'];
+	const GUIDE_MODES = ['off', 'center', 'thirds', 'golden', 'margins', 'grid'];
+	const SAFE_MARGINS = [0, 0.05, 0.08, 0.1, 0.12];
+	const TABS = ['Create', 'Arrange', 'Look', 'Motion', 'Export'];
+	const SOURCES = ['Library', 'SVG', 'Text', 'Image', 'Mesh', 'Draw', 'Formula', 'SDF'];
+	const STORAGE_KEY = 'particle_studio_projects_v1';
+
 	const SEED_MAX = 1e9;
-	const NOTE_MS = 1500;
+	const NOTE_MS = 1700;
+	const HUD_MS = 1100;
 	const STATS_MS = 500;
-	const FRAME_PADDING = 36;
+	const FRAME_PADDING = 28;
 	const POS_LIMIT = 1.2;
+	const Z_LIMIT = 2.0;
 	const ZOOM_MIN = 0.2;
 	const ZOOM_MAX = 4;
 	const TILT_LIMIT = 1.5;
 	const ORBIT_SENS = 0.008;
 	const WHEEL_SENS = 0.0012;
-	const TWIST_RANGE = 2;
-	const NOISE_MAX = 0.08;
-	const MOD_CHANCE = 0.4;
-	const RANDOM_TONE_CHANCE = 0.45;
+	const SNAP_THRESHOLD = 0.016;
+	const HOLD_DELAY_MS = 180;
+	const DETENT_MS = 95;
+	const HISTORY_MAX = 100;
 	const LUMA_R = 0.299;
 	const LUMA_G = 0.587;
 	const LUMA_B = 0.114;
 	const TONE_STEPS = [0, 0.34, 0.68, 1];
-	const FORMULA_HINT =
-		'Variables: t (0-1 along the particles), u, v (random 0-1), a, b, c (params), i, n. Functions: sin cos tan abs sqrt pow exp log atan2 min max floor. Constants: PI TAU';
 	const COMMENT_LINES = /^[ \t]*\/\/.*$/gm;
 	const DECLARATION = /^\t(?:const|function) ([\w$]+)/;
 
-	// strictly monochrome palettes: pure black, white, and neutral grays only
 	const PALETTES = {
 		Silver: { bg: '#000000', stops: ['#383838', '#787878', '#bdbdbd', '#ffffff'] },
 		White: { bg: '#000000', stops: ['#ffffff', '#ffffff', '#ffffff', '#ffffff'] },
@@ -40,7 +47,56 @@
 		Chalk: { bg: '#e6e6e6', stops: ['#141414', '#484848', '#8a8a8a', '#cccccc'] },
 	};
 
-	// partial presets merged over runtime defaults; color.palette expands to monochrome stops and bg
+	const LIGHT_PRESETS = {
+		Rembrandt: { mode: 'studio', angle: 0.78, height: 0.58, strength: 1.25, ambient: 0.16, rim: 0.75, specular: 0.65 },
+		Beauty: { mode: 'studio', angle: 0.05, height: 0.72, strength: 1.05, ambient: 0.34, rim: 0.35, specular: 0.4 },
+		'Noir Split': { mode: 'studio', angle: 1.55, height: 0.12, strength: 1.45, ambient: 0.06, rim: 0.95, specular: 0.85 },
+		'Eclipse Rim': { mode: 'studio', angle: 2.85, height: 0.3, strength: 0.8, ambient: 0.08, rim: 1.4, specular: 0.7 },
+		'Gallery Soft': { mode: 'studio', angle: 0.45, height: 0.45, strength: 0.95, ambient: 0.4, rim: 0.35, specular: 0.25 },
+		'Cursor Follow': { mode: 'cursor', angle: 0.6, height: 0.5, strength: 1.2, ambient: 0.2, rim: 0.65, specular: 0.65 },
+	};
+
+	const FORMULA_SNIPPETS = {
+		'Klein Bottle': {
+			x: '0.35*(2+cos(v*TAU))*cos(u*TAU)',
+			y: '0.35*sin(v*TAU)*cos(u*PI)',
+			z: '0.35*(2+cos(v*TAU))*sin(u*TAU)',
+		},
+		'Mobius Strip': {
+			x: '(0.85+0.3*(v-0.5)*cos(u*PI))*cos(u*TAU)',
+			y: '0.3*(v-0.5)*sin(u*PI)',
+			z: '(0.85+0.3*(v-0.5)*cos(u*PI))*sin(u*TAU)',
+		},
+		'Enneper Surface': {
+			x: '0.3*((u*2-1)-(pow(u*2-1,3)/3)+(u*2-1)*pow(v*2-1,2))',
+			y: '0.3*(pow(u*2-1,2)-pow(v*2-1,2))',
+			z: '0.3*((v*2-1)-(pow(v*2-1,3)/3)+(v*2-1)*pow(u*2-1,2))',
+		},
+		Seashell: {
+			x: '0.55*(1-u)*cos(6*PI*u)*(1+cos(v*TAU))',
+			y: '0.9*u-0.45+0.25*(1-u)*sin(v*TAU)',
+			z: '0.55*(1-u)*sin(6*PI*u)*(1+cos(v*TAU))',
+		},
+		'Hyperbolic Saddle': {
+			x: '(u*2-1)*0.95',
+			y: '0.5*(pow(u*2-1,2)-pow(v*2-1,2))',
+			z: '(v*2-1)*0.95',
+		},
+		Superellipsoid: {
+			x: 'sign(cos(u*TAU))*pow(abs(cos(u*TAU)),0.4+a)*pow(abs(sin(v*PI)),0.4+b)',
+			y: 'sign(cos(v*PI))*pow(abs(cos(v*PI)),0.4+b)',
+			z: 'sign(sin(u*TAU))*pow(abs(sin(u*TAU)),0.4+a)*pow(abs(sin(v*PI)),0.4+b)',
+		},
+	};
+
+	const SDF_SNIPPETS = {
+		Gyroid: 'sin(x*4)*cos(y*4)+sin(y*4)*cos(z*4)+sin(z*4)*cos(x*4)',
+		'Schwarz P': 'cos(x*4.5)+cos(y*4.5)+cos(z*4.5)+(a-0.5)',
+		Metaballs: 'min(hypot(x-0.45,y,z)-0.55,hypot(x+0.45,y,z)-0.55)-0.08*sin(y*8)',
+		'Swiss Lattice': 'max(abs(x)-0.85,max(abs(y)-0.85,abs(z)-0.85))+0.18*(cos(x*7)+cos(y*7)+cos(z*7))',
+		'Hollow Torus': 'hypot(hypot(x,z)-0.72,y)-0.28-(a-0.5)*0.15',
+	};
+
 	const GALLERY = {
 		'Black hole': {
 			shape: 'blackhole',
@@ -48,7 +104,7 @@
 			count: 14000,
 			motion: { swirl: 1.6, spin: 0.15, tilt: 0.45 },
 			color: { mode: 'radius', palette: 'Silver' },
-			light: { mode: 'studio', angle: 0.65, height: 0.55, strength: 1.15, ambient: 0.2, rim: 0.7, specular: 0.6 },
+			light: LIGHT_PRESETS.Rembrandt,
 			render: { trail: 0.45 },
 		},
 		'Half eclipse': {
@@ -58,24 +114,52 @@
 			mods: { cut: 0.5, cutAngle: 0 },
 			motion: { swirl: 1.2, spin: 0.1, tilt: 0.5 },
 			color: { mode: 'radius', palette: 'Noir' },
-			light: { mode: 'studio', angle: 0.75, height: 0.5, strength: 1.2, ambient: 0.18, rim: 0.8, specular: 0.65 },
+			light: LIGHT_PRESETS['Noir Split'],
 			render: { trail: 0.4, zoom: 1.35, x: -0.35, y: 0 },
 		},
-		Galaxy: {
-			shape: 'galaxy',
-			params: { a: 0.4, b: 0.6, c: 0.3 },
+		Gyroid: {
+			shape: 'gyroid',
+			params: { a: 0.45, b: 0.5, c: 0.8 },
 			count: 14000,
-			motion: { swirl: 0.8, spin: 0.1, tilt: 0.85 },
-			color: { mode: 'radius', palette: 'Silver' },
-			light: { mode: 'studio', angle: 0.55, height: 0.6, strength: 1.1, ambient: 0.22, rim: 0.55, specular: 0.5 },
-		},
-		Leaf: {
-			shape: 'leaf',
-			params: { a: 0.5, b: 0.6, c: 0.8 },
-			count: 10000,
-			motion: { spin: 0.45, tilt: 0.1 },
+			motion: { spin: 0.28, tilt: 0.35 },
 			color: { mode: 'height', palette: 'Silver' },
-			light: { mode: 'studio', angle: 0.7, height: 0.55, strength: 1.15, ambient: 0.2, rim: 0.65, specular: 0.55 },
+			light: LIGHT_PRESETS.Rembrandt,
+			render: { style: 'halftone', size: 2 },
+		},
+		Colonnade: {
+			shape: 'arch',
+			params: { a: 0.6, b: 0.65, c: 0.3 },
+			count: 12000,
+			motion: { spin: 0.22, tilt: 0.15 },
+			color: { mode: 'height', palette: 'Paper' },
+			light: LIGHT_PRESETS['Gallery Soft'],
+			render: { style: 'crisp', trail: 0.1 },
+		},
+		Terrain: {
+			shape: 'terrain',
+			params: { a: 0.45, b: 0.6, c: 0.5 },
+			count: 13000,
+			motion: { spin: 0.18, tilt: 0.55 },
+			color: { mode: 'height', palette: 'Noir' },
+			light: LIGHT_PRESETS.Rembrandt,
+			render: { links: 0.35 },
+		},
+		Aizawa: {
+			shape: 'aizawa',
+			params: { a: 0.5, b: 0.5, c: 0.2 },
+			count: 15000,
+			motion: { spin: 0.35, tilt: 0.35 },
+			color: { mode: 'index', palette: 'White' },
+			light: LIGHT_PRESETS['Eclipse Rim'],
+			render: { trail: 0.5 },
+		},
+		Mobius: {
+			shape: 'mobius',
+			params: { a: 0.55, b: 0.25, c: 0.5 },
+			count: 12000,
+			motion: { spin: 0.32, tilt: 0.4 },
+			color: { mode: 'angle', palette: 'Silver' },
+			light: LIGHT_PRESETS.Rembrandt,
 		},
 		'Ink leaf': {
 			shape: 'leaf',
@@ -83,96 +167,94 @@
 			count: 10000,
 			motion: { spin: 0.45, tilt: 0.1 },
 			color: { mode: 'height', palette: 'Ink' },
-			light: { mode: 'studio', angle: 0.7, height: 0.55, strength: 1.1, ambient: 0.15, rim: 0.6, specular: 0.5 },
+			light: LIGHT_PRESETS['Gallery Soft'],
 			render: { trail: 0, size: 1 },
-		},
-		Fern: {
-			shape: 'fern',
-			params: { a: 0.4, b: 0.5, c: 0.5 },
-			count: 12000,
-			motion: { spin: 0.3, tilt: 0.05 },
-			color: { mode: 'height', palette: 'Paper' },
-			light: { mode: 'studio', angle: 0.6, height: 0.5, strength: 1, ambient: 0.2, rim: 0.45, specular: 0.35 },
-			render: { trail: 0.15 },
-		},
-		Sunflower: {
-			shape: 'phyllotaxis',
-			params: { a: 0.62, b: 0.5, c: 0.15 },
-			count: 10000,
-			motion: { spin: 0.2, tilt: 0.9, pulse: 0.04 },
-			color: { mode: 'radius', palette: 'Noir' },
-			light: { mode: 'studio', angle: 0.6, height: 0.6, strength: 1.15, ambient: 0.2, rim: 0.6, specular: 0.55 },
-		},
-		Attractor: {
-			shape: 'lorenz',
-			params: { a: 0.1, b: 0.3, c: 0.5 },
-			count: 16000,
-			motion: { spin: 0.35, tilt: 0.1 },
-			color: { mode: 'index', palette: 'White' },
-			light: { mode: 'studio', angle: 0.5, height: 0.4, strength: 1, ambient: 0.28, rim: 0.6, specular: 0.4 },
-			render: { trail: 0.6 },
-		},
-		Cube: {
-			shape: 'cube',
-			params: { a: 0.6, b: 0, c: 0.5 },
-			count: 9000,
-			motion: { spin: 0.55, tilt: 0.5 },
-			color: { mode: 'index', palette: 'Silver' },
-			light: { mode: 'studio', angle: 0.6, height: 0.55, strength: 1.2, ambient: 0.2, rim: 0.7, specular: 0.65 },
-		},
-		Knot: {
-			shape: 'torusknot',
-			params: { a: 0.33, b: 0.17, c: 0.3 },
-			count: 10000,
-			motion: { spin: 0.45, tilt: 0.3 },
-			color: { mode: 'index', palette: 'Graphite' },
-			light: { mode: 'studio', angle: 0.65, height: 0.5, strength: 1.15, ambient: 0.2, rim: 0.65, specular: 0.55 },
-			render: { trail: 0.2 },
-		},
-		Mandala: {
-			shape: 'mandala',
-			params: { a: 0.6, b: 0.5, c: 0.4 },
-			count: 12000,
-			motion: { spin: 0.15, tilt: 0.1, pulse: 0.03 },
-			color: { mode: 'radius', palette: 'Noir' },
-			light: { mode: 'studio', angle: 0.5, height: 0.6, strength: 1.15, ambient: 0.2, rim: 0.6, specular: 0.5 },
-		},
-		Torus: {
-			shape: 'formula',
-			formula: {
-				x: '(0.8+0.3*cos(v*TAU))*cos(u*TAU)',
-				y: '0.3*sin(v*TAU)+a*0.15*sin(u*TAU*6)',
-				z: '(0.8+0.3*cos(v*TAU))*sin(u*TAU)',
-			},
-			params: { a: 0.5, b: 0.5, c: 0.5 },
-			count: 12000,
-			motion: { spin: 0.3, tilt: 0.6 },
-			color: { mode: 'angle', palette: 'Silver' },
-			light: { mode: 'cursor', strength: 1.25, ambient: 0.2, rim: 0.6, specular: 0.65 },
 		},
 	};
 
-	// studio-only preview and manipulation settings: intentionally never exported
+	const ICONS = {
+		move: '<path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/>',
+		orbit: '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3.2"/><path d="M12 4v16"/>',
+		draw: '<path d="M4 20l4.5-1.2L19 8.3 15.7 5 5.2 15.5 4 20z"/>',
+		slice: '<path d="M4 20L20 4"/><circle cx="7" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>',
+		light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+		guides: '<path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+		snap: '<path d="M6 4v7a6 6 0 0 0 12 0V4M6 7h3M15 7h3"/>',
+		center: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+		bounds: '<rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="1.5"/>',
+		hide: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
+		alignL: '<path d="M4 3v18M8 7h10v3H8zM8 14h7v3H8z"/>',
+		alignCH: '<path d="M12 3v18M6 7h12v3H6zM8 14h8v3H8z"/>',
+		alignR: '<path d="M20 3v18M6 7h10v3H6zM9 14h7v3H9z"/>',
+		alignT: '<path d="M3 4h18M7 8h3v10H7zM14 8h3v7h-3z"/>',
+		alignCV: '<path d="M3 12h18M7 6h3v12H7zM14 8h3v8h-3z"/>',
+		alignB: '<path d="M3 20h18M7 6h3v10H7zM14 9h3v7h-3z"/>',
+	};
+
+	// Studio-only state: strictly never exported
 	const studio = {
 		aspect: 'fill',
 		tool: 'move',
 		wheelZoom: true,
-		guides: false,
+		guideMode: 'off',
+		snap: true,
+		alignRef: 'bounds',
+		safeMargin: 0,
+		arrowMode: 'screen',
+		showBounds: false,
+		activeTab: 'Create',
+		sourceTab: 'Library',
+		cloudBudget: 9000,
+		loopSec: 4,
+		drawSym: 1,
+		drawLathe: false,
+		drawThick: 0.05,
+		textOpts: { text: 'MONO\nSTUDIO', font: 'system-ui, sans-serif', weight: '700', mode: 'fill', depth: 0.22, tracking: 0, curve: 0 },
+		svgOpts: { markup: '', mode: 'fill', depth: 0.18 },
+		imgOpts: { file: null, mode: 'stipple', depth: 0.45, threshold: 0.12, invert: false },
 	};
 
+	const topbar = document.getElementById('topbar');
+	const rail = document.getElementById('rail');
 	const stage = document.getElementById('stage');
 	const panel = document.getElementById('panel');
 	const stats = document.getElementById('stats');
-	const frame = el('div', { className: 'frame' }, [el('div', { className: 'guides' })]);
-	stage.append(frame);
+
+	const snapSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	snapSvg.setAttribute('class', 'snap-overlay');
+	snapSvg.setAttribute('viewBox', '0 0 1000 1000');
+	snapSvg.setAttribute('preserveAspectRatio', 'none');
+
+	const drawCanvas = el('canvas', { className: 'draw-overlay' });
+	const drawCtx = drawCanvas.getContext('2d');
+	const coordHud = el('div', { className: 'coord-hud' });
+	const dropVeil = el('div', { className: 'drop-veil', textContent: 'Drop SVG · Image · OBJ / STL · Preset JSON' });
+	const frame = el('div', { className: 'frame' }, [snapSvg, drawCanvas, coordHud]);
+	stage.append(frame, dropVeil);
+
 	const toast = el('div', { className: 'toast' });
 	document.body.append(toast);
 
 	let paused = false;
 	let noteTimer = 0;
+	let hudTimer = 0;
 	let grab = null;
+	let strokes = [];
+	let activeStroke = null;
+	let activeSnap = { x: null, y: null, center: false, slice: null };
+	let snapClearTimer = 0;
 	const syncers = [];
 	const studioSyncers = [];
+	const tabPanes = {};
+	const tabBtns = {};
+	const sourcePanes = {};
+	const sourceBtns = {};
+
+	// Undo / Redo stack
+	let history = [];
+	let histIdx = -1;
+	let histDebounce = 0;
+	let suppressingHist = false;
 
 	function el(tag, props, children) {
 		const node = Object.assign(document.createElement(tag), props);
@@ -180,31 +262,51 @@
 		return node;
 	}
 
-	function btn(label, onClick) {
-		return el('button', {
+	function iconSvg(name) {
+		return '<svg viewBox="0 0 24 24">' + (ICONS[name] || '') + '</svg>';
+	}
+
+	function btn(label, onClick, extra) {
+		return el('button', Object.assign({
 			textContent: label,
 			onclick(e) {
 				e.currentTarget.blur();
 				onClick();
 			},
-		});
+		}, extra || {}));
 	}
 
-	// 'render.bg' + '#fff' -> { render: { bg: '#fff' } }
+	function iconBtn(name, title, onClick, cls) {
+		const b = el('button', {
+			className: cls || 'rail-btn',
+			title,
+			innerHTML: iconSvg(name),
+			onclick(e) {
+				e.currentTarget.blur();
+				onClick();
+			},
+		});
+		return b;
+	}
+
 	function nest(path, value) {
 		return path.split('.').reduceRight((acc, key) => ({ [key]: acc }), value);
 	}
 
 	function get(obj, path) {
-		return path.split('.').reduce((o, key) => o[key], obj);
+		return path.split('.').reduce((o, key) => (o ? o[key] : undefined), obj);
 	}
 
-	function clamp(value, min, max) {
-		return Math.max(min, Math.min(max, value));
+	function clamp(v, lo, hi) {
+		return Math.max(lo, Math.min(hi, v));
 	}
 
-	function round2(value) {
-		return Math.round(value * 100) / 100;
+	function round3(v) {
+		return Math.round(v * 1000) / 1000;
+	}
+
+	function round2(v) {
+		return Math.round(v * 100) / 100;
 	}
 
 	const rand = (min, max) => min + Math.random() * (max - min);
@@ -255,11 +357,15 @@
 		note((message || 'Copied') + ' · ' + sizeOf(text));
 	}
 
-	function download(name, text) {
-		const link = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/html' })), download: name });
+	function downloadBlob(name, blob) {
+		const link = el('a', { href: URL.createObjectURL(blob), download: name });
 		link.click();
 		setTimeout(() => URL.revokeObjectURL(link.href), NOTE_MS);
-		note('Downloaded · ' + sizeOf(text));
+		note('Downloaded · ' + (blob.size / 1024).toFixed(1) + ' KB');
+	}
+
+	function downloadText(name, text, mime) {
+		downloadBlob(name, new Blob([text], { type: mime || 'text/plain' }));
 	}
 
 	function sanitizePreset(raw) {
@@ -292,7 +398,6 @@
 		}
 	}
 
-	// ---------- studio-only preview frame & direct canvas manipulation ----------
 	function aspectOf(name) {
 		const parts = String(name).split(':');
 		const ratio = parts[0] / parts[1];
@@ -302,33 +407,79 @@
 	function layoutFrame() {
 		const ratio = aspectOf(studio.aspect);
 		frame.classList.toggle('boxed', ratio > 0);
-		frame.classList.toggle('show-guides', studio.guides);
 		if (!ratio) {
 			frame.style.width = '100%';
 			frame.style.height = '100%';
-			return;
+		} else {
+			const maxW = Math.max(64, stage.clientWidth - FRAME_PADDING * 2);
+			const maxH = Math.max(64, stage.clientHeight - FRAME_PADDING * 2);
+			let w = maxW;
+			let h = maxH;
+			if (w / h > ratio) w = h * ratio;
+			else h = w / ratio;
+			frame.style.width = Math.round(w) + 'px';
+			frame.style.height = Math.round(h) + 'px';
 		}
-		const maxW = Math.max(64, stage.clientWidth - FRAME_PADDING * 2);
-		const maxH = Math.max(64, stage.clientHeight - FRAME_PADDING * 2);
-		let w = maxW;
-		let h = maxH;
-		if (w / h > ratio) w = h * ratio;
-		else h = w / ratio;
-		frame.style.width = Math.round(w) + 'px';
-		frame.style.height = Math.round(h) + 'px';
+		drawCanvas.width = Math.max(1, frame.clientWidth);
+		drawCanvas.height = Math.max(1, frame.clientHeight);
+		renderDrawPreview();
+		renderOverlay();
 	}
 
 	layoutFrame();
 	const fx = FX.mount(frame, initialPreset(), { forceMotion: true });
 
-	function applyPreset(patch) {
-		fx.set(FX.merge(FX.clone(FX.defaults), sanitizePreset(patch)));
+	function recordHistory(immediate) {
+		if (suppressingHist) return;
+		const commit = () => {
+			const snap = JSON.stringify(fx.getPreset());
+			if (histIdx >= 0 && history[histIdx] === snap) return;
+			history = history.slice(0, histIdx + 1);
+			history.push(snap);
+			if (history.length > HISTORY_MAX) history.shift();
+			histIdx = history.length - 1;
+			syncStudioUI();
+		};
+		clearTimeout(histDebounce);
+		if (immediate) commit();
+		else histDebounce = setTimeout(commit, 320);
+	}
+
+	function undo() {
+		if (histIdx <= 0) return;
+		histIdx--;
+		suppressingHist = true;
+		fx.set(JSON.parse(history[histIdx]));
+		suppressingHist = false;
 		syncUI();
+		syncStudioUI();
+		note('Undo');
+	}
+
+	function redo() {
+		if (histIdx >= history.length - 1) return;
+		histIdx++;
+		suppressingHist = true;
+		fx.set(JSON.parse(history[histIdx]));
+		suppressingHist = false;
+		syncUI();
+		syncStudioUI();
+		note('Redo');
+	}
+
+	function updateScene(patch, immediateHist) {
+		fx.set(patch);
+		syncUI();
+		renderOverlay();
+		recordHistory(!!immediateHist);
+	}
+
+	function applyPreset(patch) {
+		updateScene(FX.merge(FX.clone(FX.defaults), sanitizePreset(patch)), true);
 	}
 
 	function applyPalette(palette) {
-		fx.set({ color: { stops: palette.stops }, render: { bg: palette.bg } });
-		syncUI();
+		updateScene({ color: { stops: palette.stops }, render: { bg: palette.bg } }, true);
 	}
 
 	function randomMonochrome() {
@@ -336,43 +487,355 @@
 		const bg = lightBg ? Math.round(rand(235, 255)) : Math.round(rand(0, 22));
 		const lo = lightBg ? Math.round(rand(0, 35)) : Math.round(rand(35, 85));
 		const hi = lightBg ? Math.round(rand(115, 175)) : Math.round(rand(220, 255));
-		const stops = TONE_STEPS.map((t) => grayToHex(lo + (hi - lo) * t));
-		return { bg: grayToHex(bg), stops };
+		return { bg: grayToHex(bg), stops: TONE_STEPS.map((t) => grayToHex(lo + (hi - lo) * t)) };
 	}
 
 	function invertTones() {
 		const p = fx.getPreset();
-		fx.set({
+		updateScene({
 			color: { stops: p.color.stops.map((hex) => grayToHex(255 - hexToGray(hex))) },
 			render: { bg: grayToHex(255 - hexToGray(p.render.bg)) },
-		});
-		syncUI();
-	}
-
-	function setFraming(patch) {
-		fx.set(patch);
-		syncUI();
+		}, true);
 	}
 
 	function resetFraming() {
-		setFraming({
-			render: { x: 0, y: 0, zoom: 1 },
+		updateScene({
+			render: { x: 0, y: 0, z: 0, zoom: 1 },
 			motion: { yaw: 0, tilt: FX.defaults.motion.tilt },
 			mods: { cut: 0, cutAngle: 0 },
+		}, true);
+		showHud(true);
+		note('Framing reset');
+	}
+
+	// ---------- Dual-reference alignment & smart magnetic snapping ----------
+	function getRefOffset() {
+		const p = fx.getPreset();
+		if (studio.alignRef !== 'bounds') return { dx: 0, dy: 0, hw: 0, hh: 0 };
+		const b = fx.bounds();
+		if (b.empty) return { dx: 0, dy: 0, hw: 0, hh: 0 };
+		return { dx: b.cx - p.render.x, dy: b.cy - p.render.y, hw: b.w * 0.5, hh: b.h * 0.5 };
+	}
+
+	function alignAction(axis, target) {
+		const p = fx.getPreset();
+		const ref = getRefOffset();
+		const edge = 0.5 - studio.safeMargin;
+		let nextX = p.render.x;
+		let nextY = p.render.y;
+		if (axis === 'x' || axis === 'both') {
+			if (target === 'center') nextX = -ref.dx;
+			else if (target === 'left') nextX = -edge + ref.hw - ref.dx;
+			else if (target === 'right') nextX = edge - ref.hw - ref.dx;
+		}
+		if (axis === 'y' || axis === 'both') {
+			if (target === 'center') nextY = -ref.dy;
+			else if (target === 'top') nextY = -edge + ref.hh - ref.dy;
+			else if (target === 'bottom') nextY = edge - ref.hh - ref.dy;
+		}
+		nextX = round3(clamp(nextX, -POS_LIMIT, POS_LIMIT));
+		nextY = round3(clamp(nextY, -POS_LIMIT, POS_LIMIT));
+		updateScene({ render: { x: nextX, y: nextY } }, true);
+		flashSnap({
+			x: axis === 'y' ? null : target === 'center' ? 0 : target === 'left' ? -edge : edge,
+			y: axis === 'x' ? null : target === 'center' ? 0 : target === 'top' ? -edge : edge,
+			center: target === 'center' && (axis === 'both' || (Math.abs(nextX + ref.dx) < 0.005 && Math.abs(nextY + ref.dy) < 0.005)),
+		});
+		showHud(true);
+	}
+
+	function anchorPlace(ax, ay) {
+		const ref = getRefOffset();
+		const edge = 0.5 - studio.safeMargin;
+		const tx = ax === 0 ? -ref.dx : ax < 0 ? -edge + (studio.alignRef === 'bounds' ? ref.hw - ref.dx : 0) : edge - (studio.alignRef === 'bounds' ? ref.hw + ref.dx : 0);
+		const ty = ay === 0 ? -ref.dy : ay < 0 ? -edge + (studio.alignRef === 'bounds' ? ref.hh - ref.dy : 0) : edge - (studio.alignRef === 'bounds' ? ref.hh + ref.dy : 0);
+		updateScene({ render: { x: round3(clamp(tx, -POS_LIMIT, POS_LIMIT)), y: round3(clamp(ty, -POS_LIMIT, POS_LIMIT)) } }, true);
+		flashSnap({ x: ax * edge, y: ay * edge, center: ax === 0 && ay === 0 });
+		showHud(true);
+	}
+
+	function applyMagneticSnap(nx, ny, altOverride) {
+		if (!studio.snap || altOverride) {
+			activeSnap = { x: null, y: null, center: false, slice: null };
+			return { x: nx, y: ny };
+		}
+		const ref = getRefOffset();
+		const edge = 0.5 - studio.safeMargin;
+		const targets = [0, -edge, edge];
+		if (studio.guideMode === 'thirds') targets.push(-1 / 6, 1 / 6);
+		else if (studio.guideMode === 'golden') targets.push(-0.118, 0.118);
+
+		let sx = nx;
+		let sy = ny;
+		let hitX = null;
+		let hitY = null;
+
+		const cx = nx + ref.dx;
+		const cy = ny + ref.dy;
+		for (let i = 0; i < targets.length; i++) {
+			const t = targets[i];
+			const testX = t === 0 ? cx : t < 0 ? cx - ref.hw : cx + ref.hw;
+			if (Math.abs(testX - t) < SNAP_THRESHOLD) {
+				sx = t === 0 ? -ref.dx : t < 0 ? t + ref.hw - ref.dx : t - ref.hw - ref.dx;
+				hitX = t;
+				break;
+			}
+		}
+		for (let i = 0; i < targets.length; i++) {
+			const t = targets[i];
+			const testY = t === 0 ? cy : t < 0 ? cy - ref.hh : cy + ref.hh;
+			if (Math.abs(testY - t) < SNAP_THRESHOLD) {
+				sy = t === 0 ? -ref.dy : t < 0 ? t + ref.hh - ref.dy : t - ref.hh - ref.dy;
+				hitY = t;
+				break;
+			}
+		}
+		activeSnap = { x: hitX, y: hitY, center: hitX === 0 && hitY === 0, slice: null };
+		return { x: round3(sx), y: round3(sy) };
+	}
+
+	function flashSnap(state) {
+		activeSnap = Object.assign({ x: null, y: null, center: false, slice: null }, state);
+		renderOverlay();
+		clearTimeout(snapClearTimer);
+		snapClearTimer = setTimeout(() => {
+			activeSnap = { x: null, y: null, center: false, slice: null };
+			renderOverlay();
+		}, 900);
+	}
+
+	function showHud(autoFade) {
+		const r = fx.getPreset().render;
+		const ref = getRefOffset();
+		const isCentered = Math.abs(r.x + ref.dx) < 0.008 && Math.abs(r.y + ref.dy) < 0.008;
+		coordHud.innerHTML =
+			'<span>X ' + r.x.toFixed(2) + ' · Y ' + r.y.toFixed(2) + ' · Z ' + (r.z || 0).toFixed(2) + '</span>' +
+			(isCentered ? '<span class="badge">CENTERED</span>' : '');
+		coordHud.classList.add('show');
+		clearTimeout(hudTimer);
+		if (autoFade) hudTimer = setTimeout(() => coordHud.classList.remove('show'), HUD_MS);
+	}
+
+	// ---------- SVG Smart Guides, Bounds Box, Light Gizmo & Slice Line ----------
+	function renderOverlay() {
+		const parts = [];
+		const line = (x1, y1, x2, y2, stroke, op, dash, sw) =>
+			'<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + stroke + '" stroke-opacity="' + op + '" stroke-width="' + (sw || 1) + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + ' vector-effect="non-scaling-stroke"/>';
+
+		const g = studio.guideMode;
+		const m = studio.safeMargin * 1000;
+		if (g === 'center') {
+			parts.push(line(500, 0, 500, 1000, '#ffffff', 0.22));
+			parts.push(line(0, 500, 1000, 500, '#ffffff', 0.22));
+			parts.push('<circle cx="500" cy="500" r="10" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+		} else if (g === 'thirds') {
+			parts.push(line(333.3, 0, 333.3, 1000, '#ffffff', 0.18));
+			parts.push(line(666.7, 0, 666.7, 1000, '#ffffff', 0.18));
+			parts.push(line(0, 333.3, 1000, 333.3, '#ffffff', 0.18));
+			parts.push(line(0, 666.7, 1000, 666.7, '#ffffff', 0.18));
+			parts.push(line(500, 482, 500, 518, '#ffffff', 0.32));
+			parts.push(line(482, 500, 518, 500, '#ffffff', 0.32));
+		} else if (g === 'golden') {
+			parts.push(line(382, 0, 382, 1000, '#ffffff', 0.2, '4 4'));
+			parts.push(line(618, 0, 618, 1000, '#ffffff', 0.2, '4 4'));
+			parts.push(line(0, 382, 1000, 382, '#ffffff', 0.2, '4 4'));
+			parts.push(line(0, 618, 1000, 618, '#ffffff', 0.2, '4 4'));
+		} else if (g === 'margins') {
+			const inset = Math.max(50, m);
+			parts.push('<rect x="' + inset + '" y="' + inset + '" width="' + (1000 - inset * 2) + '" height="' + (1000 - inset * 2) + '" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-dasharray="5 4" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+			parts.push(line(500, 480, 500, 520, '#ffffff', 0.35));
+			parts.push(line(480, 500, 520, 500, '#ffffff', 0.35));
+		} else if (g === 'grid') {
+			for (let k = 100; k < 1000; k += 100) {
+				parts.push(line(k, 0, k, 1000, '#ffffff', k === 500 ? 0.22 : 0.09));
+				parts.push(line(0, k, 1000, k, '#ffffff', k === 500 ? 0.22 : 0.09));
+			}
+		}
+
+		if (studio.safeMargin > 0 && g !== 'margins') {
+			parts.push('<rect x="' + m + '" y="' + m + '" width="' + (1000 - m * 2) + '" height="' + (1000 - m * 2) + '" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-dasharray="3 5" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+		}
+
+		if (studio.showBounds) {
+			const b = fx.bounds();
+			if (!b.empty) {
+				const x = (b.minX + 0.5) * 1000;
+				const y = (b.minY + 0.5) * 1000;
+				const w = b.w * 1000;
+				const h = b.h * 1000;
+				const cx = (b.cx + 0.5) * 1000;
+				const cy = (b.cy + 0.5) * 1000;
+				parts.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+				parts.push(line(cx - 10, cy, cx + 10, cy, '#ffffff', 0.6));
+				parts.push(line(cx, cy - 10, cx, cy + 10, '#ffffff', 0.6));
+			}
+		}
+
+		// Active magnetic snap hairlines
+		if (activeSnap.x !== null) {
+			const px = (activeSnap.x + 0.5) * 1000;
+			parts.push(line(px, 0, px, 1000, '#ffffff', 0.82, activeSnap.x === 0 ? '' : '4 3', 1.2));
+		}
+		if (activeSnap.y !== null) {
+			const py = (activeSnap.y + 0.5) * 1000;
+			parts.push(line(0, py, 1000, py, '#ffffff', 0.82, activeSnap.y === 0 ? '' : '4 3', 1.2));
+		}
+		if (activeSnap.center) {
+			parts.push('<polygon points="500,486 514,500 500,514 486,500" fill="none" stroke="#ffffff" stroke-opacity="0.95" stroke-width="1.4" vector-effect="non-scaling-stroke"/>');
+		}
+
+		// On-Canvas Light Gizmo
+		if (studio.tool === 'light') {
+			const L = fx.getPreset().light;
+			const gx = clamp(500 + (L.angle / Math.PI) * 380, 50, 950);
+			const gy = clamp(500 - L.height * 380, 50, 950);
+			parts.push(line(500, 500, gx, gy, '#ffffff', 0.35, '4 4'));
+			parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="18" fill="rgba(255,255,255,0.14)" stroke="#ffffff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>');
+			parts.push('<circle cx="' + gx + '" cy="' + gy + '" r="4" fill="#ffffff"/>');
+		}
+
+		// Slice preview line
+		if (activeSnap.slice) {
+			const sl = activeSnap.slice;
+			parts.push(line(sl.x1, sl.y1, sl.x2, sl.y2, '#ffffff', 0.85, '6 4', 1.3));
+		}
+
+		snapSvg.innerHTML = parts.join('');
+	}
+
+	// ---------- Freehand Canvas Draw & Sculpt ----------
+	function renderDrawPreview() {
+		drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+		if (studio.tool !== 'draw' || !strokes.length) return;
+		const w = drawCanvas.width;
+		const h = drawCanvas.height;
+		const cx = w * 0.5;
+		const cy = h * 0.5;
+		const scale = Math.min(w, h) * 0.42;
+		drawCtx.strokeStyle = 'rgba(255,255,255,0.45)';
+		drawCtx.lineWidth = 1.5;
+		const sym = studio.drawSym;
+		const drawPath = (pts, transform) => {
+			if (pts.length < 2) return;
+			drawCtx.beginPath();
+			pts.forEach((pt, idx) => {
+				const t = transform(pt.x, pt.y);
+				const sx = cx + t[0] * scale;
+				const sy = cy - t[1] * scale;
+				if (idx === 0) drawCtx.moveTo(sx, sy);
+				else drawCtx.lineTo(sx, sy);
+			});
+			drawCtx.stroke();
+		};
+		strokes.forEach((st) => {
+			if (sym === 2) {
+				drawPath(st, (x, y) => [x, y]);
+				drawPath(st, (x, y) => [-x, y]);
+			} else if (sym > 2) {
+				for (let k = 0; k < sym; k++) {
+					const ang = (k * Math.PI * 2) / sym;
+					const c = Math.cos(ang);
+					const s = Math.sin(ang);
+					drawPath(st, (x, y) => [x * c - y * s, x * s + y * c]);
+				}
+			} else {
+				drawPath(st, (x, y) => [x, y]);
+			}
 		});
 	}
 
+	function bakeStrokes() {
+		if (!strokes.length) return;
+		const cloud = IMPORTERS.fromStrokes(strokes, {
+			count: studio.cloudBudget,
+			symmetry: studio.drawSym,
+			lathe: studio.drawLathe,
+			thickness: studio.drawThick,
+		});
+		if (!cloud) return;
+		updateScene({ shape: 'cloud', cloud }, true);
+		note('Sculpt baked · ' + sizeOf(cloud));
+	}
+
+	// ---------- Pointer Interactions on Canvas ----------
 	frame.addEventListener('pointerdown', (e) => {
 		if (e.button !== 0 && e.button !== 2) return;
+		const rect = frame.getBoundingClientRect();
+		if (studio.tool === 'draw' && e.button === 0) {
+			const scale = Math.min(rect.width, rect.height) * 0.42;
+			activeStroke = [{ x: (e.clientX - rect.left - rect.width * 0.5) / scale, y: -(e.clientY - rect.top - rect.height * 0.5) / scale }];
+			strokes.push(activeStroke);
+			frame.setPointerCapture(e.pointerId);
+			renderDrawPreview();
+			return;
+		}
+		if (studio.tool === 'light' && e.button === 0) {
+			grab = { mode: 'light' };
+			frame.setPointerCapture(e.pointerId);
+			updateLightFromPointer(e);
+			return;
+		}
+		if (studio.tool === 'slice' && e.button === 0) {
+			grab = { mode: 'slice', x: e.clientX, y: e.clientY };
+			frame.setPointerCapture(e.pointerId);
+			updateSliceFromPointer(e);
+			return;
+		}
 		const swap = e.button === 2 || e.shiftKey;
-		const mode = swap ? (studio.tool === 'move' ? 'orbit' : 'move') : studio.tool;
-		grab = { x: e.clientX, y: e.clientY, mode };
+		const baseTool = studio.tool === 'orbit' ? 'orbit' : 'move';
+		const mode = swap ? (baseTool === 'move' ? 'orbit' : 'move') : baseTool;
+		const p = fx.getPreset();
+		grab = { x: e.clientX, y: e.clientY, mode, rawX: p.render.x, rawY: p.render.y };
 		frame.classList.add('dragging');
 		frame.setPointerCapture(e.pointerId);
 	});
 
+	function updateLightFromPointer(e) {
+		const rect = frame.getBoundingClientRect();
+		const nx = clamp(((e.clientX - rect.left) / rect.width - 0.5) / 0.38, -1, 1);
+		const ny = clamp((0.5 - (e.clientY - rect.top) / rect.height) / 0.38, -1, 1);
+		const p = fx.getPreset();
+		updateScene({
+			light: {
+				mode: p.light.mode === 'off' ? 'studio' : p.light.mode,
+				angle: round2(nx * Math.PI),
+				height: round2(ny),
+			},
+		}, false);
+	}
+
+	function updateSliceFromPointer(e) {
+		const rect = frame.getBoundingClientRect();
+		const nx = (e.clientX - rect.left) / rect.width - 0.5;
+		const ny = (e.clientY - rect.top) / rect.height - 0.5;
+		const dist = Math.hypot(nx, ny);
+		const ang = Math.atan2(-ny, nx);
+		const cut = round2(clamp(0.5 - dist * 1.4, 0, 0.95));
+		const cx = (nx + 0.5) * 1000;
+		const cy = (ny + 0.5) * 1000;
+		const tx = -Math.sin(ang) * 900;
+		const ty = -Math.cos(ang) * 900;
+		activeSnap.slice = { x1: cx - tx, y1: cy - ty, x2: cx + tx, y2: cy + ty };
+		updateScene({ mods: { cut, cutAngle: round2(ang) } }, false);
+	}
+
 	frame.addEventListener('pointermove', (e) => {
+		if (activeStroke) {
+			const rect = frame.getBoundingClientRect();
+			const scale = Math.min(rect.width, rect.height) * 0.42;
+			activeStroke.push({ x: (e.clientX - rect.left - rect.width * 0.5) / scale, y: -(e.clientY - rect.top - rect.height * 0.5) / scale });
+			renderDrawPreview();
+			return;
+		}
 		if (!grab) return;
+		if (grab.mode === 'light') {
+			updateLightFromPointer(e);
+			return;
+		}
+		if (grab.mode === 'slice') {
+			updateSliceFromPointer(e);
+			return;
+		}
 		const dx = e.clientX - grab.x;
 		const dy = e.clientY - grab.y;
 		grab.x = e.clientX;
@@ -381,49 +844,311 @@
 		if (grab.mode === 'move') {
 			const w = Math.max(1, frame.clientWidth);
 			const h = Math.max(1, frame.clientHeight);
-			setFraming({
-				render: {
-					x: round2(clamp(p.render.x + dx / w, -POS_LIMIT, POS_LIMIT)),
-					y: round2(clamp(p.render.y + dy / h, -POS_LIMIT, POS_LIMIT)),
-				},
-			});
+			grab.rawX = clamp(grab.rawX + dx / w, -POS_LIMIT, POS_LIMIT);
+			grab.rawY = clamp(grab.rawY + dy / h, -POS_LIMIT, POS_LIMIT);
+			const snapped = applyMagneticSnap(grab.rawX, grab.rawY, e.altKey);
+			updateScene({ render: { x: snapped.x, y: snapped.y } }, false);
+			showHud(false);
 		} else {
 			let yaw = p.motion.yaw + dx * ORBIT_SENS;
 			if (yaw > Math.PI) yaw -= Math.PI * 2;
 			else if (yaw < -Math.PI) yaw += Math.PI * 2;
-			setFraming({
+			updateScene({
 				motion: {
 					yaw: round2(yaw),
 					tilt: round2(clamp(p.motion.tilt + dy * ORBIT_SENS, -TILT_LIMIT, TILT_LIMIT)),
 				},
-			});
+			}, false);
 		}
 	});
 
 	function endGrab() {
+		if (activeStroke) {
+			activeStroke = null;
+			bakeStrokes();
+			return;
+		}
 		if (!grab) return;
 		grab = null;
 		frame.classList.remove('dragging');
+		activeSnap = { x: null, y: null, center: false, slice: null };
+		renderOverlay();
+		showHud(true);
+		recordHistory(true);
 	}
 
 	frame.addEventListener('pointerup', endGrab);
 	frame.addEventListener('pointercancel', endGrab);
 	frame.addEventListener('contextmenu', (e) => e.preventDefault());
-	frame.addEventListener('dblclick', resetFraming);
+	frame.addEventListener('dblclick', () => {
+		if (studio.tool !== 'draw') resetFraming();
+	});
 	frame.addEventListener(
 		'wheel',
 		(e) => {
 			if (!studio.wheelZoom) return;
 			e.preventDefault();
 			const next = clamp(fx.getPreset().render.zoom * Math.exp(-e.deltaY * WHEEL_SENS), ZOOM_MIN, ZOOM_MAX);
-			setFraming({ render: { zoom: round2(next) } });
+			updateScene({ render: { zoom: round2(next) } }, false);
 		},
 		{ passive: false }
 	);
 
-	new ResizeObserver(layoutFrame).observe(stage);
+	// ---------- Drag-and-Drop File Ingestion ----------
+	stage.addEventListener('dragover', (e) => {
+		e.preventDefault();
+		stage.classList.add('stage-drop');
+	});
+	stage.addEventListener('dragleave', (e) => {
+		if (e.target === stage) stage.classList.remove('stage-drop');
+	});
+	stage.addEventListener('drop', async (e) => {
+		e.preventDefault();
+		stage.classList.remove('stage-drop');
+		const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+		if (!file) return;
+		await ingestFile(file);
+	});
 
-	// ---------- export: only what the scene uses (never studio preview or movement controls) ----------
+	async function ingestFile(file) {
+		const name = (file.name || '').toLowerCase();
+		if (name.endsWith('.json')) {
+			try {
+				applyPreset(JSON.parse(await file.text()));
+				note('Loaded preset: ' + file.name);
+			} catch (e) {
+				note('Invalid JSON preset');
+			}
+		} else if (name.endsWith('.svg')) {
+			const markup = await file.text();
+			studio.svgOpts.markup = markup;
+			const cloud = await IMPORTERS.fromSvg(markup, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
+			if (cloud) {
+				updateScene({ shape: 'cloud', cloud }, true);
+				note('Imported SVG · ' + sizeOf(cloud));
+			} else note('Could not parse SVG');
+		} else if (name.endsWith('.obj') || name.endsWith('.stl')) {
+			const cloud = await IMPORTERS.fromMeshFile(file, { count: studio.cloudBudget });
+			if (cloud) {
+				updateScene({ shape: 'cloud', cloud }, true);
+				note('Imported 3D mesh · ' + sizeOf(cloud));
+			} else note('Empty 3D mesh');
+		} else if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+			studio.imgOpts.file = file;
+			await resampleImage();
+		} else {
+			note('Unsupported file: ' + file.name);
+		}
+	}
+
+	async function resampleImage() {
+		if (!studio.imgOpts.file) return;
+		const cloud = await IMPORTERS.fromImage(studio.imgOpts.file, {
+			count: studio.cloudBudget,
+			mode: studio.imgOpts.mode,
+			depth: studio.imgOpts.depth,
+			threshold: studio.imgOpts.threshold,
+			invert: studio.imgOpts.invert,
+		});
+		if (cloud) {
+			updateScene({ shape: 'cloud', cloud }, true);
+			note('Image sampled · ' + sizeOf(cloud));
+		} else note('No bright pixels above threshold');
+	}
+
+	// ---------- 60fps Arrow-Key Spatial Control Engine ----------
+	const ARROW_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+	const heldKeys = new Set();
+	const keyTimes = new Map();
+	let keyMods = { shift: false, fine: false, alt: false };
+	let holdRaf = 0;
+	let lastHoldTime = 0;
+	let detent = { x: 0, y: 0, z: 0 };
+
+	function isTextFocused(target) {
+		return target && target.matches && target.matches('input[type=text], input[type=number], textarea, select, [contenteditable]');
+	}
+
+	function nudgeAxis(dx, dy, dz, isTap) {
+		const p = fx.getPreset();
+		const ref = getRefOffset();
+		let nx = p.render.x + dx;
+		let ny = p.render.y + dy;
+		let nz = (p.render.z || 0) + dz;
+
+		if (isTap && studio.snap && !keyMods.alt) {
+			if (dx !== 0 && Math.sign(p.render.x + ref.dx) !== Math.sign(nx + ref.dx) && Math.abs(nx + ref.dx) < 0.06) nx = -ref.dx;
+			if (dy !== 0 && Math.sign(p.render.y + ref.dy) !== Math.sign(ny + ref.dy) && Math.abs(ny + ref.dy) < 0.06) ny = -ref.dy;
+			if (dz !== 0 && Math.sign(p.render.z || 0) !== Math.sign(nz) && Math.abs(nz) < 0.22) nz = 0;
+		}
+
+		nx = round3(clamp(nx, -POS_LIMIT, POS_LIMIT));
+		ny = round3(clamp(ny, -POS_LIMIT, POS_LIMIT));
+		nz = round3(clamp(nz, -Z_LIMIT, Z_LIMIT));
+		updateScene({ render: { x: nx, y: ny, z: nz } }, isTap);
+
+		const snapHitX = Math.abs(nx + ref.dx) < 0.004 ? 0 : null;
+		const snapHitY = Math.abs(ny + ref.dy) < 0.004 ? 0 : null;
+		if (snapHitX !== null || snapHitY !== null) {
+			flashSnap({ x: snapHitX, y: snapHitY, center: snapHitX === 0 && snapHitY === 0 });
+		}
+		showHud(isTap);
+	}
+
+	function keyAxes(key, alt) {
+		let ax = 0, ay = 0, az = 0;
+		if (key === 'ArrowLeft') ax = -1;
+		else if (key === 'ArrowRight') ax = 1;
+		else if (key === 'PageUp') {
+			if (studio.arrowMode === 'depth') ay = -1;
+			else az = 1;
+		} else if (key === 'PageDown') {
+			if (studio.arrowMode === 'depth') ay = 1;
+			else az = -1;
+		} else if (key === 'ArrowUp' || key === 'ArrowDown') {
+			const dir = key === 'ArrowUp' ? -1 : 1;
+			const useDepth = (studio.arrowMode === 'depth') !== !!alt;
+			if (useDepth) az = -dir;
+			else ay = dir;
+		}
+		return [ax, ay, az];
+	}
+
+	function holdTick(now) {
+		if (!heldKeys.size) {
+			holdRaf = 0;
+			return;
+		}
+		const dt = lastHoldTime ? Math.min(0.05, (now - lastHoldTime) / 1000) : 1 / 60;
+		lastHoldTime = now;
+
+		let vx = 0, vy = 0, vz = 0;
+		heldKeys.forEach((key) => {
+			if (now - (keyTimes.get(key) || now) < HOLD_DELAY_MS) return;
+			const [ax, ay, az] = keyAxes(key, keyMods.alt);
+			vx += ax;
+			vy += ay;
+			vz += az;
+		});
+
+		if (vx || vy || vz) {
+			const mult = keyMods.shift ? 2.6 : keyMods.fine ? 0.25 : 1;
+			const xySpeed = 0.45 * mult;
+			const zSpeed = 1.35 * mult;
+			const p = fx.getPreset();
+			const ref = getRefOffset();
+			let dx = vx * xySpeed * dt;
+			let dy = vy * xySpeed * dt;
+			let dz = vz * zSpeed * dt;
+
+			if (studio.snap && !keyMods.alt) {
+				if (dx !== 0 && now < detent.x) dx = 0;
+				else if (dx !== 0 && Math.sign(p.render.x + ref.dx) !== Math.sign(p.render.x + ref.dx + dx)) {
+					dx = -(p.render.x + ref.dx);
+					detent.x = now + DETENT_MS;
+				}
+				if (dy !== 0 && now < detent.y) dy = 0;
+				else if (dy !== 0 && Math.sign(p.render.y + ref.dy) !== Math.sign(p.render.y + ref.dy + dy)) {
+					dy = -(p.render.y + ref.dy);
+					detent.y = now + DETENT_MS;
+				}
+				if (dz !== 0 && now < detent.z) dz = 0;
+				else if (dz !== 0 && Math.sign(p.render.z || 0) !== Math.sign((p.render.z || 0) + dz)) {
+					dz = -(p.render.z || 0);
+					detent.z = now + DETENT_MS;
+				}
+			}
+			if (dx || dy || dz) nudgeAxis(dx, dy, dz, false);
+		}
+		holdRaf = requestAnimationFrame(holdTick);
+	}
+
+	document.addEventListener('keydown', (e) => {
+		if (isTextFocused(e.target)) return;
+		const lower = e.key.toLowerCase();
+
+		if ((e.metaKey || e.ctrlKey) && lower === 'z') {
+			e.preventDefault();
+			if (e.shiftKey) redo();
+			else undo();
+			return;
+		}
+		if ((e.metaKey || e.ctrlKey) && lower === 'y') {
+			e.preventDefault();
+			redo();
+			return;
+		}
+
+		if (ARROW_KEYS.has(e.key)) {
+			e.preventDefault();
+			keyMods = { shift: e.shiftKey, fine: e.ctrlKey || e.metaKey, alt: e.altKey };
+			if (!heldKeys.has(e.key)) {
+				heldKeys.add(e.key);
+				keyTimes.set(e.key, performance.now());
+				const [ax, ay, az] = keyAxes(e.key, e.altKey);
+				const xyStep = e.shiftKey ? 0.05 : e.ctrlKey || e.metaKey ? 0.002 : 0.01;
+				const zStep = e.shiftKey ? 0.2 : e.ctrlKey || e.metaKey ? 0.01 : 0.05;
+				nudgeAxis(ax * xyStep, ay * xyStep, az * zStep, true);
+				if (!holdRaf) {
+					lastHoldTime = performance.now();
+					holdRaf = requestAnimationFrame(holdTick);
+				}
+			}
+			return;
+		}
+
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (e.key === '?') {
+			e.preventDefault();
+			toggleModal(true);
+			return;
+		}
+		if (e.key === 'Escape') {
+			toggleModal(false);
+			return;
+		}
+		if (lower === 'w' || lower === 's') {
+			if (lower === 's' && e.shiftKey) return;
+		}
+		const HOTKEYS = {
+			r: randomize,
+			' ': togglePause,
+			f: toggleFullscreen,
+			h: toggleUi,
+			m: () => setTool('move'),
+			o: () => setTool('orbit'),
+			b: () => setTool('draw'),
+			k: () => setTool('slice'),
+			l: () => setTool('light'),
+			g: cycleGuides,
+			s: toggleSnap,
+			'0': () => alignAction('both', 'center'),
+			c: () => alignAction('both', 'center'),
+			w: () => nudgeAxis(0, 0, 0.05, true),
+		};
+		const action = HOTKEYS[lower];
+		if (!action) return;
+		e.preventDefault();
+		action();
+	});
+
+	document.addEventListener('keyup', (e) => {
+		if (heldKeys.has(e.key)) {
+			heldKeys.delete(e.key);
+			keyTimes.delete(e.key);
+			if (!heldKeys.size) {
+				showHud(true);
+				recordHistory(true);
+			}
+		}
+	});
+
+	window.addEventListener('blur', () => {
+		heldKeys.clear();
+		keyTimes.clear();
+	});
+
+	// ---------- Export Suite (Code + PNG + SVG + WebM + Local Projects) ----------
 	function diff(value, base) {
 		if (value && typeof value === 'object' && !Array.isArray(value)) {
 			const out = {};
@@ -439,6 +1164,8 @@
 	function exportPreset() {
 		const preset = fx.getPreset();
 		if (preset.shape !== 'formula') delete preset.formula;
+		if (preset.shape !== 'sdf') delete preset.sdf;
+		if (preset.shape !== 'cloud') delete preset.cloud;
 		if (preset.light.mode === 'off') delete preset.light;
 		if (!preset.mods.cut) delete preset.mods.cutAngle;
 		return diff(preset, FX.defaults) || {};
@@ -453,7 +1180,6 @@
 			.join('\n');
 	}
 
-	// the shape library reduced to the one generator in use plus the helpers it needs
 	function shapesCode(name) {
 		const src = String(createShapes).replace(COMMENT_LINES, '');
 		const cut = src.indexOf('\n\treturn {\n');
@@ -467,7 +1193,8 @@
 			grew = false;
 			units.forEach((unit) => {
 				if (kept.has(unit)) return;
-				if (new RegExp('\\b' + DECLARATION.exec(unit)[1] + '\\b').test(text)) {
+				const match = DECLARATION.exec(unit);
+				if (match && new RegExp('\\b' + match[1] + '\\b').test(text)) {
 					kept.add(unit);
 					text += unit;
 					grew = true;
@@ -478,11 +1205,12 @@
 		return 'const SHAPES = (function () {\n' + units.filter((unit) => kept.has(unit)).join('\n') + '\nreturn {' + shape + '\n};\n})();';
 	}
 
-	// the runtime without the web component (unless wanted), the formula default (unless used) and studio-only return keys
 	function runtimeCode(component, shape) {
 		let src = String(createParticleFX).replace(COMMENT_LINES, '');
 		if (!component) src = src.replace(/\n\tfunction defineElement\(tag\) \{[\s\S]*?\n\t\}\n/, '\n');
 		if (shape !== 'formula') src = src.replace(/\n\t\tformula: [^\n]*/, '');
+		if (shape !== 'sdf') src = src.replace(/\n\t\tsdf: [^\n]*/, '');
+		if (shape !== 'cloud') src = src.replace(/\n\t\tcloud: [^\n]*/, '');
 		return src.replace(/\n\treturn \{ mount[^\n]*\};/, '\n\treturn { mount' + (component ? ', defineElement' : '') + ' };');
 	}
 
@@ -512,28 +1240,81 @@
 		);
 	}
 
+	function exportPng(scale) {
+		const url = fx.snapshot(scale);
+		const link = el('a', { href: url, download: 'particle-studio-' + scale + 'x.png' });
+		link.click();
+		note('Exported PNG ' + scale + '×');
+	}
+
+	function exportSvg() {
+		const svg = fx.toSvg();
+		downloadText('particle-studio.svg', svg, 'image/svg+xml');
+	}
+
+	function recordWebm() {
+		if (!fx.canvas.captureStream || typeof MediaRecorder === 'undefined') {
+			note('WebM capture unsupported in this browser');
+			return;
+		}
+		const chunks = [];
+		const stream = fx.canvas.captureStream(60);
+		const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+		const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6000000 });
+		rec.ondataavailable = (e) => {
+			if (e.data && e.data.size) chunks.push(e.data);
+		};
+		rec.onstop = () => {
+			downloadBlob('particle-loop.webm', new Blob(chunks, { type: 'video/webm' }));
+		};
+		rec.start();
+		note('Recording ' + studio.loopSec + 's WebM loop...');
+		setTimeout(() => {
+			if (rec.state !== 'inactive') rec.stop();
+		}, studio.loopSec * 1000);
+	}
+
 	function importJson() {
 		const text = prompt('Paste preset JSON');
 		if (!text) return;
 		try {
 			applyPreset(JSON.parse(text));
+			note('Imported preset');
 		} catch (e) {
 			note('Invalid JSON');
 		}
 	}
 
-	// ---------- actions ----------
+	function readProjects() {
+		try {
+			return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+		} catch (e) {
+			return [];
+		}
+	}
+
+	function writeProjects(list) {
+		try {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+		} catch (e) {}
+	}
+
+	// ---------- Studio Actions ----------
 	function randomize() {
-		fx.set({
+		const shapeList = Object.keys(FX.shapes).filter((k) => k !== 'formula' && k !== 'sdf' && k !== 'cloud');
+		const palette = Math.random() < 0.45 ? randomMonochrome() : pick(Object.values(PALETTES));
+		updateScene({
+			shape: pick(shapeList),
 			seed: Math.floor(Math.random() * SEED_MAX),
-			params: { a: Math.random(), b: Math.random(), c: Math.random() },
+			params: { a: round2(Math.random()), b: round2(Math.random()), c: round2(Math.random()) },
 			mods: {
-				twist: Math.random() < MOD_CHANCE ? round2(rand(-TWIST_RANGE, TWIST_RANGE)) : 0,
-				noise: Math.random() < MOD_CHANCE ? round2(rand(0, NOISE_MAX)) : 0,
+				twist: Math.random() < 0.35 ? round2(rand(-1.8, 1.8)) : 0,
+				noise: Math.random() < 0.35 ? round2(rand(0, 0.06)) : 0,
+				curl: Math.random() < 0.3 ? round2(rand(0, 0.5)) : 0,
 			},
-			color: { mode: pick(COLOR_MODES) },
-		});
-		applyPalette(Math.random() < RANDOM_TONE_CHANCE ? randomMonochrome() : pick(Object.values(PALETTES)));
+			color: { mode: pick(COLOR_MODES), stops: palette.stops },
+			render: { bg: palette.bg },
+		}, true);
 	}
 
 	function togglePause() {
@@ -553,18 +1334,98 @@
 		layoutFrame();
 	}
 
-	function toggleTool() {
-		studio.tool = studio.tool === 'move' ? 'orbit' : 'move';
+	function setTool(tool) {
+		studio.tool = tool;
+		frame.classList.toggle('tool-draw', tool === 'draw');
+		frame.classList.toggle('tool-slice', tool === 'slice');
+		frame.classList.toggle('tool-light', tool === 'light');
+		if (tool === 'draw') setSourceTab('Draw');
+		renderDrawPreview();
+		renderOverlay();
 		syncStudioUI();
 	}
 
-	function toggleGuides() {
-		studio.guides = !studio.guides;
-		layoutFrame();
+	function cycleGuides() {
+		const idx = GUIDE_MODES.indexOf(studio.guideMode);
+		studio.guideMode = GUIDE_MODES[(idx + 1) % GUIDE_MODES.length];
+		renderOverlay();
+		syncStudioUI();
+		note('Guides: ' + studio.guideMode);
+	}
+
+	function toggleSnap() {
+		studio.snap = !studio.snap;
+		syncStudioUI();
+		note('Snap: ' + (studio.snap ? 'On' : 'Off'));
+	}
+
+	function toggleBounds() {
+		studio.showBounds = !studio.showBounds;
+		renderOverlay();
 		syncStudioUI();
 	}
 
-	// ---------- controls ----------
+	function setTab(name) {
+		studio.activeTab = name;
+		TABS.forEach((t) => {
+			if (tabPanes[t]) tabPanes[t].classList.toggle('active', t === name);
+			if (tabBtns[t]) tabBtns[t].classList.toggle('active', t === name);
+		});
+	}
+
+	function setSourceTab(name) {
+		studio.sourceTab = name;
+		SOURCES.forEach((s) => {
+			if (sourcePanes[s]) sourcePanes[s].style.display = s === name ? 'block' : 'none';
+			if (sourceBtns[s]) sourceBtns[s].classList.toggle('active', s === name);
+		});
+	}
+
+	// ---------- Shortcut Modal ----------
+	const modalBackdrop = el('div', {
+		className: 'modal-backdrop',
+		onclick(e) {
+			if (e.target === modalBackdrop) toggleModal(false);
+		},
+	});
+	const SHORTCUTS = [
+		['Move tool', 'M'],
+		['Orbit tool', 'O'],
+		['Draw / Sculpt', 'B'],
+		['Slice / Cut', 'K'],
+		['Light Gizmo', 'L'],
+		['Cycle Guides', 'G'],
+		['Toggle Snap', 'S'],
+		['Center Both', '0 / C'],
+		['Nudge X/Y/Z', 'Arrows'],
+		['Coarse / Fine', 'Shift / Cmd'],
+		['Depth Forward', 'W / PgUp'],
+		['Snap Override', 'Alt + Drag'],
+		['Undo / Redo', 'Cmd+Z / Shift'],
+		['Randomize', 'R'],
+		['Pause / Play', 'Space'],
+		['Hide UI / Full', 'H / F'],
+	];
+	modalBackdrop.append(
+		el('div', { className: 'modal-card' }, [
+			el('div', { className: 'modal-head' }, [
+				el('span', { textContent: 'Keyboard Shortcuts' }),
+				btn('Close', () => toggleModal(false)),
+			]),
+			el(
+				'div',
+				{ className: 'key-grid' },
+				SHORTCUTS.map(([desc, key]) => el('div', { className: 'key-row' }, [el('span', { textContent: desc }), el('kbd', { textContent: key })]))
+			),
+		])
+	);
+	document.body.append(modalBackdrop);
+
+	function toggleModal(show) {
+		modalBackdrop.classList.toggle('show', !!show);
+	}
+
+	// ---------- Tactile Control Builders (dblclick reset + scrubbable outputs) ----------
 	const shapeGroups = {};
 	Object.keys(FX.shapes).forEach((name) => {
 		const group = FX.shapes[name].group;
@@ -576,80 +1437,50 @@
 	const check = (path, label) => ({ path, label, input: { type: 'checkbox' } });
 	const tone = (path, label) => ({ path, label, tone: true });
 	const number = (path, label) => ({ path, label, input: { type: 'number', step: 1 } });
-	const text = (path, label) => ({ path, label, input: { type: 'text', spellcheck: false, title: FORMULA_HINT } });
 
-	const SECTIONS = {
-		Framing: [
-			range('render.x', 'Pos X', -POS_LIMIT, POS_LIMIT, 0.01),
-			range('render.y', 'Pos Y', -POS_LIMIT, POS_LIMIT, 0.01),
-			range('render.zoom', 'Scale', ZOOM_MIN, ZOOM_MAX, 0.05),
-			range('motion.yaw', 'Yaw', -3.14, 3.14, 0.02),
-			range('mods.cut', 'Half-cut', 0, 0.95, 0.01),
-			range('mods.cutAngle', 'Cut angle', -3.14, 3.14, 0.02),
-		],
-		Shape: [
-			select('shape', 'Shape', shapeGroups),
-			range('params.a', 'Param A', 0, 1, 0.01),
-			range('params.b', 'Param B', 0, 1, 0.01),
-			range('params.c', 'Param C', 0, 1, 0.01),
-			number('seed', 'Seed'),
-			range('count', 'Particles', 500, 30000, 500),
-		],
-		Formula: [text('formula.x', 'x ='), text('formula.y', 'y ='), text('formula.z', 'z =')],
-		Modifiers: [
-			range('mods.twist', 'Twist', -3, 3, 0.05),
-			range('mods.noise', 'Noise', 0, 0.2, 0.005),
-			check('mods.mirror', 'Mirror'),
-		],
-		Motion: [
-			range('motion.speed', 'Speed', 0, 3, 0.05),
-			range('motion.spin', 'Spin', -2, 2, 0.05),
-			range('motion.tilt', 'Tilt', -TILT_LIMIT, TILT_LIMIT, 0.05),
-			range('motion.swirl', 'Swirl', 0, 4, 0.05),
-			range('motion.wave', 'Wave', 0, 0.5, 0.01),
-			range('motion.pulse', 'Pulse', 0, 0.3, 0.01),
-			range('motion.morph', 'Morph speed', 1, 20, 0.5),
-		],
-		Tone: [
-			select('color.mode', 'Tone by', COLOR_MODES),
-			tone('color.stops.0', 'Tone 1'),
-			tone('color.stops.1', 'Tone 2'),
-			tone('color.stops.2', 'Tone 3'),
-			tone('color.stops.3', 'Tone 4'),
-			tone('render.bg', 'Background'),
-			check('render.transparent', 'Transparent'),
-		],
-		Light: [
-			select('light.mode', 'Mode', LIGHT_MODES),
-			range('light.angle', 'Direction', -3.14, 3.14, 0.02),
-			range('light.height', 'Elevation', -1, 1, 0.02),
-			range('light.speed', 'Orbit speed', -3, 3, 0.05),
-			range('light.strength', 'Strength', 0, 2, 0.05),
-			range('light.ambient', 'Ambient', 0, 1, 0.05),
-			range('light.rim', 'Rim light', 0, 1.5, 0.05),
-			range('light.specular', 'Specular', 0, 1.5, 0.05),
-		],
-		Render: [
-			select('render.quality', 'Quality', QUALITIES),
-			check('render.auto', 'Auto-adapt'),
-			check('render.smooth', 'Smooth dots'),
-			range('render.trail', 'Trails', 0, 0.95, 0.01),
-			range('render.size', 'Point size', 1, 3, 1),
-		],
-	};
+	function attachScrub(out, input, onValue) {
+		out.title = 'Drag to scrub · Double-click to reset';
+		out.addEventListener('pointerdown', (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			const startX = e.clientX;
+			const startVal = Number(input.value);
+			const min = Number(input.min);
+			const max = Number(input.max);
+			const step = Number(input.step) || 0.01;
+			const span = max - min || 1;
+			out.setPointerCapture(e.pointerId);
+			const onMove = (ev) => {
+				const delta = ((ev.clientX - startX) / 140) * span;
+				const snapped = Math.round((clamp(startVal + delta, min, max) - min) / step) * step + min;
+				const v = Number(snapped.toFixed(4));
+				input.value = v;
+				onValue(v, false);
+			};
+			const onUp = () => {
+				out.removeEventListener('pointermove', onMove);
+				out.removeEventListener('pointerup', onUp);
+				recordHistory(true);
+			};
+			out.addEventListener('pointermove', onMove);
+			out.addEventListener('pointerup', onUp);
+		});
+	}
 
 	function addControl(spec) {
 		if (spec.tone) {
 			const swatch = el('span', { className: 'swatch' });
 			const input = el('input', { type: 'range', min: 0, max: 100, step: 1 });
 			const out = el('output');
-			input.addEventListener('input', () => {
-				const pct = Number(input.value);
+			const applyPct = (pct, imm) => {
 				const hex = percentToHex(pct);
 				swatch.style.background = hex;
 				out.textContent = pct + '%';
-				fx.set(nest(spec.path, hex));
-			});
+				updateScene(nest(spec.path, hex), imm);
+			};
+			input.addEventListener('input', () => applyPct(Number(input.value), false));
+			input.addEventListener('dblclick', () => applyPct(hexToPercent(get(FX.defaults, spec.path)), true));
+			attachScrub(out, input, (v) => applyPct(Math.round(v), false));
 			syncers.push((preset) => {
 				const pct = hexToPercent(get(preset, spec.path));
 				input.value = pct;
@@ -658,6 +1489,7 @@
 			});
 			return el('label', { className: 'row tone-row' }, [el('span', { textContent: spec.label }), swatch, input, out]);
 		}
+
 		const type = spec.input && spec.input.type;
 		const isCheck = type === 'checkbox';
 		const isRange = type === 'range';
@@ -674,18 +1506,37 @@
 			input = el('input', spec.input);
 		}
 		const out = el('output');
+		const commit = (val, imm) => {
+			if (isRange) out.textContent = Number(val).toFixed(String(spec.input.step).includes('.') ? Math.min(2, String(spec.input.step).split('.')[1].length) : 0);
+			updateScene(nest(spec.path, val), imm);
+		};
 		input.addEventListener('input', () => {
-			const value = isCheck ? input.checked : isNumeric ? Number(input.value) : input.value;
-			if (isRange) out.textContent = value;
-			fx.set(nest(spec.path, value));
+			const val = isCheck ? input.checked : isNumeric ? Number(input.value) : input.value;
+			commit(val, !isRange);
 		});
+		if (isRange) {
+			const resetDefault = () => {
+				const def = get(FX.defaults, spec.path);
+				input.value = def;
+				commit(def, true);
+			};
+			input.addEventListener('dblclick', resetDefault);
+			out.addEventListener('dblclick', resetDefault);
+			attachScrub(out, input, (v) => commit(v, false));
+		}
 		syncers.push((preset) => {
 			const value = get(preset, spec.path);
-			if (isCheck) input.checked = value;
+			if (isCheck) input.checked = !!value;
 			else input.value = value;
-			if (isRange) out.textContent = value;
+			if (isRange) out.textContent = Number(value).toFixed(String(spec.input.step).includes('.') ? Math.min(2, String(spec.input.step).split('.')[1].length) : 0);
 		});
 		return el('label', { className: 'row' }, [el('span', { textContent: spec.label }), input, out]);
+	}
+
+	function sec(title, children, extraHead) {
+		const head = el('div', { className: 'sec-head' }, [el('span', { textContent: title })]);
+		if (extraHead) head.append(extraHead);
+		return el('div', { className: 'sec' }, [head, ...children]);
 	}
 
 	function syncUI() {
@@ -697,125 +1548,659 @@
 		studioSyncers.forEach((sync) => sync());
 	}
 
-	function section(title, children, open) {
-		return el('details', { open: open !== false }, [el('summary', { textContent: title }), ...children]);
+	// ---------- Build Top Bar & Left Tool Rail ----------
+	function buildTopbar() {
+		const aspectPills = el('div', { className: 'pill-group' });
+		ASPECTS.forEach((name) => {
+			const b = btn(name === 'fill' ? 'Fill' : name, () => {
+				studio.aspect = name;
+				layoutFrame();
+				syncStudioUI();
+			});
+			studioSyncers.push(() => b.classList.toggle('active', studio.aspect === name));
+			aspectPills.append(b);
+		});
+
+		const pauseBtn = btn('Pause', togglePause);
+		const undoBtn = btn('Undo', undo);
+		const redoBtn = btn('Redo', redo);
+		studioSyncers.push(() => {
+			pauseBtn.textContent = paused ? 'Play' : 'Pause';
+			pauseBtn.classList.toggle('active', paused);
+			undoBtn.disabled = histIdx <= 0;
+			redoBtn.disabled = histIdx >= history.length - 1;
+		});
+
+		topbar.append(
+			el('div', { className: 'brand' }, [el('span', { className: 'brand-mark' }), el('span', { textContent: 'Particle Studio' }), el('span', { className: 'brand-ver', textContent: 'v1.01' })]),
+			aspectPills,
+			el('div', { className: 'top-group' }, [
+				undoBtn,
+				redoBtn,
+				pauseBtn,
+				btn('Invert', invertTones),
+				btn('?', () => toggleModal(true), { title: 'Shortcuts (?)' }),
+				btn('Export', () => setTab('Export'), { className: 'primary' }),
+			])
+		);
 	}
 
-	function buildCanvasSection() {
-		const aspectSelect = el('select');
-		ASPECTS.forEach((name) => aspectSelect.append(el('option', { value: name, textContent: name })));
-		aspectSelect.value = studio.aspect;
-		aspectSelect.addEventListener('input', () => {
-			studio.aspect = aspectSelect.value;
-			layoutFrame();
+	function buildRail() {
+		const tools = [
+			['move', 'Move (M)', () => setTool('move')],
+			['orbit', 'Orbit 3D (O)', () => setTool('orbit')],
+			['draw', 'Draw / Sculpt (B)', () => setTool('draw')],
+			['slice', 'Slice / Cut (K)', () => setTool('slice')],
+			['light', 'Light Gizmo (L)', () => setTool('light')],
+		];
+		tools.forEach(([id, title, fn]) => {
+			const b = iconBtn(id, title, fn);
+			studioSyncers.push(() => b.classList.toggle('active', studio.tool === id));
+			rail.append(b);
 		});
 
-		const moveBtn = btn('Move (M)', () => {
-			studio.tool = 'move';
-			syncStudioUI();
-		});
-		const orbitBtn = btn('Orbit (M)', () => {
-			studio.tool = 'orbit';
-			syncStudioUI();
-		});
-		const guidesBtn = btn('Guides (G)', toggleGuides);
-		const wheelCheck = el('input', { type: 'checkbox', checked: studio.wheelZoom });
-		wheelCheck.addEventListener('input', () => {
-			studio.wheelZoom = wheelCheck.checked;
-		});
+		rail.append(el('div', { className: 'rail-sep' }));
+
+		const guidesB = iconBtn('guides', 'Cycle Guides (G)', cycleGuides);
+		const snapB = iconBtn('snap', 'Magnetic Snap (S)', toggleSnap);
+		const centerB = iconBtn('center', 'Center Both (0)', () => alignAction('both', 'center'));
+		const boundsB = iconBtn('bounds', 'Visual Bounds Box', toggleBounds);
+		const hideB = iconBtn('hide', 'Hide UI (H)', toggleUi);
 
 		studioSyncers.push(() => {
-			moveBtn.classList.toggle('active', studio.tool === 'move');
-			orbitBtn.classList.toggle('active', studio.tool === 'orbit');
-			guidesBtn.classList.toggle('active', studio.guides);
+			guidesB.classList.toggle('active', studio.guideMode !== 'off');
+			snapB.classList.toggle('active', studio.snap);
+			boundsB.classList.toggle('active', studio.showBounds);
 		});
-
-		return section('Canvas · Studio only', [
-			el('p', { className: 'hint', textContent: 'Preview frame & drag tool are never exported. Shift or R-drag swaps Move/Orbit.' }),
-			el('label', { className: 'row' }, [el('span', { textContent: 'Aspect' }), aspectSelect, el('output')]),
-			el('label', { className: 'row' }, [el('span', { textContent: 'Wheel zoom' }), wheelCheck, el('output')]),
-			el('div', { className: 'btns btns-3' }, [moveBtn, orbitBtn, guidesBtn]),
-		]);
+		rail.append(guidesB, snapB, centerB, boundsB, el('div', { className: 'rail-sep' }), hideB);
 	}
 
-	function buildFramingExtras() {
-		return el('div', { className: 'btns btns-3' }, [
-			btn('Left 1⁄2', () => setFraming({ render: { x: -0.5, y: 0 } })),
-			btn('Center', () => setFraming({ render: { x: 0, y: 0 } })),
-			btn('Right 1⁄2', () => setFraming({ render: { x: 0.5, y: 0 } })),
-			btn('Top 1⁄2', () => setFraming({ render: { x: 0, y: -0.5 } })),
-			btn('Bottom 1⁄2', () => setFraming({ render: { x: 0, y: 0.5 } })),
-			btn('Half slice', () => setFraming({ mods: { cut: fx.getPreset().mods.cut ? 0 : 0.5 } })),
-			btn('Reset frame', resetFraming),
+	// ---------- Build Right Inspector Tabs ----------
+	function buildCreateTab() {
+		const pane = el('div', { className: 'tab-pane' });
+		const srcNav = el('div', { className: 'source-tabs' });
+		SOURCES.forEach((name) => {
+			const b = btn(name, () => setSourceTab(name));
+			sourceBtns[name] = b;
+			srcNav.append(b);
+		});
+
+		const budgetSlider = el('input', { type: 'range', min: 1500, max: 20000, step: 500, value: studio.cloudBudget });
+		const budgetOut = el('output', { textContent: studio.cloudBudget });
+		budgetSlider.addEventListener('input', () => {
+			studio.cloudBudget = Number(budgetSlider.value);
+			budgetOut.textContent = studio.cloudBudget;
+		});
+		const cloudStatus = el('div', { className: 'status-line' });
+		syncers.push((p) => {
+			cloudStatus.textContent = p.cloud ? 'Baked cloud: ' + Math.floor(p.cloud.length / 6) + ' pts · ' + sizeOf(p.cloud) : 'No custom cloud baked yet';
+		});
+
+		// 1. Library
+		const libPane = el('div', {}, [
+			addControl(select('shape', 'Shape', shapeGroups)),
+			addControl(range('params.a', 'Param A', 0, 1, 0.01)),
+			addControl(range('params.b', 'Param B', 0, 1, 0.01)),
+			addControl(range('params.c', 'Param C', 0, 1, 0.01)),
+			addControl(number('seed', 'Seed')),
+			addControl(range('count', 'Particles', 500, 30000, 500)),
+			el('div', { className: 'btns' }, [btn('Randomize (R)', randomize), btn('Reset Shape', () => updateScene({ params: { a: 0.5, b: 0.5, c: 0.5 } }, true))]),
 		]);
+
+		// 2. SVG Engine
+		const svgArea = el('textarea', { placeholder: 'Paste <svg>...</svg> markup or drop .svg on canvas' });
+		const svgMode = el('select');
+		['fill', 'outline'].forEach((m) => svgMode.append(el('option', { value: m, textContent: m })));
+		const svgDepth = el('input', { type: 'range', min: 0, max: 0.8, step: 0.02, value: studio.svgOpts.depth });
+		const svgDepthOut = el('output', { textContent: studio.svgOpts.depth.toFixed(2) });
+		svgDepth.addEventListener('input', () => {
+			studio.svgOpts.depth = Number(svgDepth.value);
+			svgDepthOut.textContent = studio.svgOpts.depth.toFixed(2);
+		});
+		svgMode.addEventListener('input', () => (studio.svgOpts.mode = svgMode.value));
+		const svgFile = el('input', { type: 'file', accept: '.svg', style: 'display:none' });
+		svgFile.addEventListener('change', () => {
+			if (svgFile.files[0]) ingestFile(svgFile.files[0]);
+		});
+		const svgPane = el('div', {}, [
+			svgArea,
+			el('label', { className: 'row' }, [el('span', { textContent: 'Sample' }), svgMode, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Extrude' }), svgDepth, svgDepthOut]),
+			el('div', { className: 'btns' }, [
+				btn('Build SVG', async () => {
+					const raw = svgArea.value.trim() || studio.svgOpts.markup;
+					if (!raw) return note('Paste SVG markup first');
+					studio.svgOpts.markup = raw;
+					const cloud = await IMPORTERS.fromSvg(raw, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
+					if (cloud) {
+						updateScene({ shape: 'cloud', cloud }, true);
+						note('SVG built · ' + sizeOf(cloud));
+					} else note('Invalid SVG markup');
+				}, { className: 'primary' }),
+				btn('Upload .svg', () => svgFile.click()),
+			]),
+			svgFile,
+		]);
+
+		// 3. 3D Typography Engine
+		const textArea = el('textarea', { value: studio.textOpts.text });
+		const fontSel = el('select');
+		['system-ui, sans-serif', 'Georgia, serif', 'ui-monospace, monospace', 'Impact, sans-serif'].forEach((f) => fontSel.append(el('option', { value: f, textContent: f.split(',')[0] })));
+		const textMode = el('select');
+		['fill', 'outline'].forEach((m) => textMode.append(el('option', { value: m, textContent: m })));
+		const textDepth = el('input', { type: 'range', min: 0, max: 0.8, step: 0.02, value: studio.textOpts.depth });
+		const textDepthOut = el('output', { textContent: studio.textOpts.depth.toFixed(2) });
+		const textTrack = el('input', { type: 'range', min: -0.2, max: 0.8, step: 0.02, value: 0 });
+		const textTrackOut = el('output', { textContent: '0.00' });
+		const textCurve = el('input', { type: 'range', min: -1.4, max: 1.4, step: 0.05, value: 0 });
+		const textCurveOut = el('output', { textContent: '0.00' });
+		const buildText = () => {
+			studio.textOpts.text = textArea.value || 'MONO';
+			studio.textOpts.font = fontSel.value;
+			studio.textOpts.mode = textMode.value;
+			studio.textOpts.depth = Number(textDepth.value);
+			studio.textOpts.tracking = Number(textTrack.value);
+			studio.textOpts.curve = Number(textCurve.value);
+			textDepthOut.textContent = studio.textOpts.depth.toFixed(2);
+			textTrackOut.textContent = studio.textOpts.tracking.toFixed(2);
+			textCurveOut.textContent = studio.textOpts.curve.toFixed(2);
+			const cloud = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
+			if (cloud) {
+				updateScene({ shape: 'cloud', cloud }, true);
+				note('Typography built · ' + sizeOf(cloud));
+			}
+		};
+		[textDepth, textTrack, textCurve].forEach((inp) => inp.addEventListener('input', buildText));
+		const textPane = el('div', {}, [
+			textArea,
+			el('label', { className: 'row' }, [el('span', { textContent: 'Font' }), fontSel, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Style' }), textMode, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Extrude' }), textDepth, textDepthOut]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Tracking' }), textTrack, textTrackOut]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Cyl. Wrap' }), textCurve, textCurveOut]),
+			el('div', { className: 'btns' }, [btn('Generate 3D Type', buildText, { className: 'primary' }), btn('Center', () => alignAction('both', 'center'))]),
+		]);
+
+		// 4. Image / Depth-Map Engine
+		const imgFile = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+		imgFile.addEventListener('change', () => {
+			if (imgFile.files[0]) ingestFile(imgFile.files[0]);
+		});
+		const imgMode = el('select');
+		['stipple', 'relief', 'edges'].forEach((m) => imgMode.append(el('option', { value: m, textContent: m })));
+		const imgDepth = el('input', { type: 'range', min: 0, max: 1.2, step: 0.05, value: studio.imgOpts.depth });
+		const imgDepthOut = el('output', { textContent: studio.imgOpts.depth.toFixed(2) });
+		const imgThresh = el('input', { type: 'range', min: 0, max: 0.8, step: 0.02, value: studio.imgOpts.threshold });
+		const imgThreshOut = el('output', { textContent: studio.imgOpts.threshold.toFixed(2) });
+		const imgInv = el('input', { type: 'checkbox', checked: studio.imgOpts.invert });
+		const onImgChange = () => {
+			studio.imgOpts.mode = imgMode.value;
+			studio.imgOpts.depth = Number(imgDepth.value);
+			studio.imgOpts.threshold = Number(imgThresh.value);
+			studio.imgOpts.invert = imgInv.checked;
+			imgDepthOut.textContent = studio.imgOpts.depth.toFixed(2);
+			imgThreshOut.textContent = studio.imgOpts.threshold.toFixed(2);
+			resampleImage();
+		};
+		[imgMode, imgDepth, imgThresh, imgInv].forEach((inp) => inp.addEventListener('change', onImgChange));
+		const imgPane = el('div', {}, [
+			el('p', { className: 'hint', textContent: 'Drop PNG/JPG/WebP onto canvas or upload below.' }),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Mode' }), imgMode, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Relief Z' }), imgDepth, imgDepthOut]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Threshold' }), imgThresh, imgThreshOut]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Invert' }), imgInv, el('output')]),
+			el('div', { className: 'btns' }, [btn('Upload Image', () => imgFile.click(), { className: 'primary' }), btn('Resample', resampleImage)]),
+			imgFile,
+		]);
+
+		// 5. 3D Mesh (.obj / .stl)
+		const meshFile = el('input', { type: 'file', accept: '.obj,.stl', style: 'display:none' });
+		meshFile.addEventListener('change', () => {
+			if (meshFile.files[0]) ingestFile(meshFile.files[0]);
+		});
+		const meshPane = el('div', {}, [
+			el('p', { className: 'hint', textContent: 'Pure-JS surface-area triangle sampler for .OBJ and .STL (ASCII or Binary). Drag-and-drop directly onto canvas.' }),
+			el('div', { className: 'btns' }, [btn('Upload .OBJ / .STL', () => meshFile.click(), { className: 'primary' }), btn('Fit Center', () => alignAction('both', 'center'))]),
+			meshFile,
+		]);
+
+		// 6. Freehand Draw & Lathe Sculpt
+		const symSel = el('select');
+		[1, 2, 4, 6, 8].forEach((n) => symSel.append(el('option', { value: n, textContent: n === 1 ? 'None' : n === 2 ? 'Mirror 2×' : 'Mandala ' + n + '×' })));
+		symSel.addEventListener('input', () => {
+			studio.drawSym = Number(symSel.value);
+			renderDrawPreview();
+			bakeStrokes();
+		});
+		const latheChk = el('input', { type: 'checkbox' });
+		latheChk.addEventListener('input', () => {
+			studio.drawLathe = latheChk.checked;
+			bakeStrokes();
+		});
+		const thickRng = el('input', { type: 'range', min: 0.01, max: 0.25, step: 0.01, value: studio.drawThick });
+		const thickOut = el('output', { textContent: studio.drawThick.toFixed(2) });
+		thickRng.addEventListener('input', () => {
+			studio.drawThick = Number(thickRng.value);
+			thickOut.textContent = studio.drawThick.toFixed(2);
+			bakeStrokes();
+		});
+		const drawPane = el('div', {}, [
+			el('p', { className: 'hint', textContent: 'Activate Draw tool (B) and sketch directly on the canvas. Enable Lathe to revolve 360°.' }),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Symmetry' }), symSel, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: '360° Lathe' }), latheChk, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'Scatter' }), thickRng, thickOut]),
+			el('div', { className: 'btns btns-3' }, [
+				btn('Draw (B)', () => setTool('draw'), { className: 'primary' }),
+				btn('Undo Stroke', () => {
+					strokes.pop();
+					renderDrawPreview();
+					bakeStrokes();
+				}),
+				btn('Clear', () => {
+					strokes = [];
+					renderDrawPreview();
+				}),
+			]),
+		]);
+
+		// 7. Formula v2 Lab
+		const fxIn = el('input', { type: 'text', spellcheck: false });
+		const fyIn = el('input', { type: 'text', spellcheck: false });
+		const fzIn = el('input', { type: 'text', spellcheck: false });
+		const fErr = el('div', { className: 'status-line' });
+		const applyFormula = () => {
+			updateScene({ shape: 'formula', formula: { x: fxIn.value, y: fyIn.value, z: fzIn.value } }, false);
+			fErr.textContent = 'Helpers: clamp mix fract mod smoothstep hash noise3 hypot sign PI TAU';
+		};
+		[fxIn, fyIn, fzIn].forEach((inp) => inp.addEventListener('input', applyFormula));
+		syncers.push((p) => {
+			fxIn.value = p.formula.x;
+			fyIn.value = p.formula.y;
+			fzIn.value = p.formula.z;
+		});
+		const formulaPane = el('div', {}, [
+			el('label', { className: 'row' }, [el('span', { textContent: 'x =' }), fxIn, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'y =' }), fyIn, el('output')]),
+			el('label', { className: 'row' }, [el('span', { textContent: 'z =' }), fzIn, el('output')]),
+			fErr,
+			el(
+				'div',
+				{ className: 'btns' },
+				Object.keys(FORMULA_SNIPPETS).map((name) =>
+					btn(name, () => updateScene({ shape: 'formula', formula: FORMULA_SNIPPETS[name] }, true))
+				)
+			),
+		]);
+
+		// 8. Implicit SDF Sculptor
+		const sdfArea = el('textarea', { spellcheck: false });
+		sdfArea.addEventListener('input', () => updateScene({ shape: 'sdf', sdf: sdfArea.value }, false));
+		syncers.push((p) => {
+			if (document.activeElement !== sdfArea) sdfArea.value = p.sdf;
+		});
+		const sdfPane = el('div', {}, [
+			el('p', { className: 'hint', textContent: 'Zero-surface f(x, y, z, a, b, c) = 0 projected analytically.' }),
+			sdfArea,
+			el(
+				'div',
+				{ className: 'btns' },
+				Object.keys(SDF_SNIPPETS).map((name) => btn(name, () => updateScene({ shape: 'sdf', sdf: SDF_SNIPPETS[name] }, true)))
+			),
+		]);
+
+		Object.assign(sourcePanes, { Library: libPane, SVG: svgPane, Text: textPane, Image: imgPane, Mesh: meshPane, Draw: drawPane, Formula: formulaPane, SDF: sdfPane });
+
+		pane.append(
+			sec('Shape Engine', [
+				srcNav,
+				libPane,
+				svgPane,
+				textPane,
+				imgPane,
+				meshPane,
+				drawPane,
+				formulaPane,
+				sdfPane,
+				el('label', { className: 'row' }, [el('span', { textContent: 'Bake Budget' }), budgetSlider, budgetOut]),
+				cloudStatus,
+			]),
+			sec('Deformer Stack', [
+				addControl(range('mods.twist', 'Twist', -3, 3, 0.05)),
+				addControl(range('mods.bend', 'Bend', -2, 2, 0.05)),
+				addControl(range('mods.taper', 'Taper', -1, 1, 0.05)),
+				addControl(range('mods.spherize', 'Spherize', 0, 1, 0.02)),
+				addControl(range('mods.curl', 'Curl Field', 0, 1.5, 0.05)),
+				addControl(range('mods.noise', 'Scatter', 0, 0.2, 0.005)),
+				addControl(range('mods.radial', 'Radial Array', 1, 12, 1)),
+				addControl(range('mods.hollow', 'Core Hollow', 0, 1, 0.02)),
+				addControl(range('mods.voxel', 'Voxel Snap', 0, 1, 0.02)),
+				addControl(check('mods.mirror', 'Mirror X')),
+				el('div', { className: 'btns' }, [
+					btn('Reset Deformers', () =>
+						updateScene({ mods: { twist: 0, bend: 0, taper: 0, spherize: 0, curl: 0, noise: 0, radial: 1, hollow: 0, voxel: 0, mirror: false } }, true)
+					),
+					btn('Randomize', randomize),
+				]),
+			]),
+			sec('Gallery Presets', [
+				el(
+					'div',
+					{ className: 'btns' },
+					Object.keys(GALLERY).map((name) => btn(name, () => applyPreset(fromGallery(GALLERY[name]))))
+				),
+			])
+		);
+		setSourceTab('Library');
+		return pane;
+	}
+
+	function buildArrangeTab() {
+		const pane = el('div', { className: 'tab-pane' });
+
+		// Dual-reference toggle
+		const refBounds = btn('Visual Bounds', () => {
+			studio.alignRef = 'bounds';
+			syncStudioUI();
+		});
+		const refOrigin = btn('Origin Pivot', () => {
+			studio.alignRef = 'origin';
+			syncStudioUI();
+		});
+		studioSyncers.push(() => {
+			refBounds.classList.toggle('active', studio.alignRef === 'bounds');
+			refOrigin.classList.toggle('active', studio.alignRef === 'origin');
+		});
+
+		// 6 primary alignment actions
+		const alignBar = el('div', { className: 'btns btns-6 align-bar' }, [
+			iconBtn('alignL', 'Align Left', () => alignAction('x', 'left'), ''),
+			iconBtn('alignCH', 'Center Horizontal', () => alignAction('x', 'center'), ''),
+			iconBtn('alignR', 'Align Right', () => alignAction('x', 'right'), ''),
+			iconBtn('alignT', 'Align Top', () => alignAction('y', 'top'), ''),
+			iconBtn('alignCV', 'Center Vertical', () => alignAction('y', 'center'), ''),
+			iconBtn('alignB', 'Align Bottom', () => alignAction('y', 'bottom'), ''),
+		]);
+
+		// 3x3 Half-Cut & Corner Anchor Matrix
+		const anchorGrid = el('div', { className: 'anchor-grid' });
+		[-1, 0, 1].forEach((ay) => {
+			[-1, 0, 1].forEach((ax) => {
+				anchorGrid.append(
+					el('button', {
+						className: 'anchor-dot',
+						title: (ay < 0 ? 'Top' : ay > 0 ? 'Bottom' : 'Mid') + ' ' + (ax < 0 ? 'Left' : ax > 0 ? 'Right' : 'Center'),
+						onclick(e) {
+							e.currentTarget.blur();
+							anchorPlace(ax, ay);
+						},
+					})
+				);
+			});
+		});
+
+		// Guide mode & safe margin selectors
+		const guideSel = el('select');
+		GUIDE_MODES.forEach((m) => guideSel.append(el('option', { value: m, textContent: m })));
+		guideSel.addEventListener('input', () => {
+			studio.guideMode = guideSel.value;
+			renderOverlay();
+			syncStudioUI();
+		});
+
+		const marginSel = el('select');
+		SAFE_MARGINS.forEach((m) => marginSel.append(el('option', { value: m, textContent: Math.round(m * 100) + '%' })));
+		marginSel.addEventListener('input', () => {
+			studio.safeMargin = Number(marginSel.value);
+			renderOverlay();
+		});
+
+		const arrScreen = btn('Screen (X/Y)', () => {
+			studio.arrowMode = 'screen';
+			syncStudioUI();
+		});
+		const arrDepth = btn('Depth (X/Z)', () => {
+			studio.arrowMode = 'depth';
+			syncStudioUI();
+		});
+
+		const snapChk = el('input', { type: 'checkbox', checked: studio.snap });
+		snapChk.addEventListener('input', () => {
+			studio.snap = snapChk.checked;
+			syncStudioUI();
+		});
+		const wheelChk = el('input', { type: 'checkbox', checked: studio.wheelZoom });
+		wheelChk.addEventListener('input', () => (studio.wheelZoom = wheelChk.checked));
+
+		studioSyncers.push(() => {
+			guideSel.value = studio.guideMode;
+			snapChk.checked = studio.snap;
+			arrScreen.classList.toggle('active', studio.arrowMode === 'screen');
+			arrDepth.classList.toggle('active', studio.arrowMode === 'depth');
+		});
+
+		pane.append(
+			sec('Precision Alignment', [
+				el('div', { className: 'btns' }, [refBounds, refOrigin]),
+				alignBar,
+				el('div', { className: 'btns' }, [
+					btn('Center Both (0)', () => alignAction('both', 'center'), { className: 'primary' }),
+					btn('Half-Slice Toggle', () => updateScene({ mods: { cut: fx.getPreset().mods.cut ? 0 : 0.5 } }, true)),
+				]),
+				anchorGrid,
+			]),
+			sec('Transform & 3D Depth', [
+				addControl(range('render.x', 'Pos X', -POS_LIMIT, POS_LIMIT, 0.01)),
+				addControl(range('render.y', 'Pos Y', -POS_LIMIT, POS_LIMIT, 0.01)),
+				addControl(range('render.z', 'Depth Z', -Z_LIMIT, Z_LIMIT, 0.05)),
+				addControl(range('render.zoom', 'Scale', ZOOM_MIN, ZOOM_MAX, 0.05)),
+				addControl(range('motion.yaw', 'Yaw', -3.14, 3.14, 0.02)),
+				addControl(range('motion.tilt', 'Tilt', -TILT_LIMIT, TILT_LIMIT, 0.02)),
+				addControl(range('mods.cut', 'Half-Cut', 0, 0.95, 0.01)),
+				addControl(range('mods.cutAngle', 'Cut Angle', -3.14, 3.14, 0.02)),
+				el('div', { className: 'btns' }, [btn('Reset Frame', resetFraming), btn('Slice Tool (K)', () => setTool('slice'))]),
+			]),
+			sec('Guides, Snap & Arrows · Studio Only', [
+				el('p', { className: 'hint', textContent: 'Hold Arrows to glide; Shift=fast, Cmd/Ctrl=fine, Alt=suspend snap.' }),
+				el('label', { className: 'row' }, [el('span', { textContent: 'Guides' }), guideSel, el('output')]),
+				el('label', { className: 'row' }, [el('span', { textContent: 'Safe Margin' }), marginSel, el('output')]),
+				el('label', { className: 'row' }, [el('span', { textContent: 'Magnetic Snap' }), snapChk, el('output')]),
+				el('label', { className: 'row' }, [el('span', { textContent: 'Wheel Zoom' }), wheelChk, el('output')]),
+				el('div', { className: 'btns' }, [arrScreen, arrDepth]),
+			])
+		);
+		return pane;
+	}
+
+	function buildLookTab() {
+		const pane = el('div', { className: 'tab-pane' });
+		pane.append(
+			sec('Monochrome Palettes', [
+				el('div', { className: 'btns btns-4' }, Object.keys(PALETTES).map((name) => btn(name, () => applyPalette(PALETTES[name])))),
+				el('div', { className: 'btns' }, [btn('Random Tones', () => applyPalette(randomMonochrome())), btn('Invert B/W', invertTones)]),
+			]),
+			sec('Tone Ramp & Surface', [
+				addControl(select('color.mode', 'Tone By', COLOR_MODES)),
+				addControl(tone('color.stops.0', 'Tone 1')),
+				addControl(tone('color.stops.1', 'Tone 2')),
+				addControl(tone('color.stops.2', 'Tone 3')),
+				addControl(tone('color.stops.3', 'Tone 4')),
+				addControl(tone('render.bg', 'Background')),
+				addControl(check('render.transparent', 'Transparent')),
+			]),
+			sec('Editorial Finish & Optics', [
+				addControl(select('render.style', 'Dot Style', PARTICLE_STYLES)),
+				addControl(range('render.size', 'Point Size', 1, 3, 1)),
+				addControl(range('render.contrast', 'Contrast', 0.4, 2.5, 0.05)),
+				addControl(range('render.gamma', 'Gamma', 0.4, 2.2, 0.05)),
+				addControl(range('render.grain', 'Film Grain', 0, 1, 0.02)),
+				addControl(range('render.dof', 'DoF Blur', 0, 1, 0.02)),
+				addControl(range('render.focus', 'Focal Plane', -1.5, 1.5, 0.05)),
+				addControl(range('render.links', 'Wire Links', 0, 1, 0.05)),
+				addControl(range('render.trail', 'Trails', 0, 0.95, 0.01)),
+				addControl(check('render.smooth', 'Smooth Splat')),
+				addControl(select('render.quality', 'Quality', QUALITIES)),
+				addControl(check('render.auto', 'Auto-Adapt')),
+			]),
+			sec(
+				'Studio Lighting Rig',
+				[
+					el(
+						'div',
+						{ className: 'btns' },
+						Object.keys(LIGHT_PRESETS).map((name) => btn(name, () => updateScene({ light: LIGHT_PRESETS[name] }, true)))
+					),
+					addControl(select('light.mode', 'Mode', LIGHT_MODES)),
+					addControl(range('light.angle', 'Azimuth', -3.14, 3.14, 0.02)),
+					addControl(range('light.height', 'Elevation', -1, 1, 0.02)),
+					addControl(range('light.speed', 'Orbit Speed', -3, 3, 0.05)),
+					addControl(range('light.strength', 'Key Strength', 0, 2, 0.05)),
+					addControl(range('light.ambient', 'Ambient', 0, 1, 0.05)),
+					addControl(range('light.rim', 'Rim Halo', 0, 1.5, 0.05)),
+					addControl(range('light.specular', 'Specular', 0, 1.5, 0.05)),
+				],
+				btn('Gizmo (L)', () => setTool('light'))
+			)
+		);
+		return pane;
+	}
+
+	function buildMotionTab() {
+		const pane = el('div', { className: 'tab-pane' });
+		const loopSlider = el('input', { type: 'range', min: 2, max: 12, step: 1, value: studio.loopSec });
+		const loopOut = el('output', { textContent: studio.loopSec + 's' });
+		loopSlider.addEventListener('input', () => {
+			studio.loopSec = Number(loopSlider.value);
+			loopOut.textContent = studio.loopSec + 's';
+		});
+
+		pane.append(
+			sec('Kinetic Motion', [
+				addControl(range('motion.speed', 'Master Speed', 0, 3, 0.05)),
+				addControl(range('motion.spin', 'Orbit Spin', -2, 2, 0.05)),
+				addControl(range('motion.swirl', 'Vortex Swirl', 0, 4, 0.05)),
+				addControl(range('motion.wave', 'Wave Drift', 0, 0.5, 0.01)),
+				addControl(range('motion.pulse', 'Breath Pulse', 0, 0.3, 0.01)),
+				addControl(range('motion.morph', 'Morph Ease', 1, 20, 0.5)),
+			]),
+			sec('Loop & Playback', [
+				el('label', { className: 'row' }, [el('span', { textContent: 'Loop Length' }), loopSlider, loopOut]),
+				el('div', { className: 'btns' }, [
+					btn('Freeze / Play', togglePause),
+					btn('Record WebM', recordWebm, { className: 'primary' }),
+				]),
+			])
+		);
+		return pane;
+	}
+
+	function buildExportTab() {
+		const pane = el('div', { className: 'tab-pane' });
+		const projList = el('div');
+
+		function renderProjects() {
+			projList.innerHTML = '';
+			const items = readProjects();
+			if (!items.length) {
+				projList.append(el('p', { className: 'hint', textContent: 'No saved projects yet.' }));
+				return;
+			}
+			items.forEach((item, idx) => {
+				projList.append(
+					el('div', { className: 'proj-item' }, [
+						btn(item.name, () => {
+							applyPreset(item.preset);
+							note('Loaded: ' + item.name);
+						}),
+						btn('×', () => {
+							const next = readProjects();
+							next.splice(idx, 1);
+							writeProjects(next);
+							renderProjects();
+						}),
+					])
+				);
+			});
+		}
+
+		pane.append(
+			sec('Print & Media Exports', [
+				el('div', { className: 'btns btns-3' }, [
+					btn('PNG 1×', () => exportPng(1)),
+					btn('PNG 2×', () => exportPng(2)),
+					btn('PNG 4×', () => exportPng(4)),
+				]),
+				el('div', { className: 'btns' }, [
+					btn('Vector SVG', exportSvg, { className: 'primary' }),
+					btn('WebM Loop', recordWebm),
+				]),
+			]),
+			sec('Self-Contained Code Exports', [
+				el('p', { className: 'hint', textContent: 'Zero dependencies. Studio guides, snap, and aspect frame are never exported.' }),
+				el('div', { className: 'btns' }, [
+					btn('Copy <script>', () => copyText(snippet(false), 'Copied <script>')),
+					btn('Copy <particle-fx>', () => copyText(snippet(true), 'Copied <particle-fx>')),
+					btn('Download .HTML', () => downloadText('particle-fx.html', pageHtml(), 'text/html')),
+					btn('Copy Share Link', () => copyText(location.href.split('#')[0] + '#' + encodeURIComponent(JSON.stringify(exportPreset())))),
+					btn('Copy Preset JSON', () => copyText(JSON.stringify(exportPreset()))),
+					btn('Import JSON', importJson),
+				]),
+			]),
+			sec(
+				'Local Project Library',
+				[projList],
+				btn('Save Current', () => {
+					const name = prompt('Project name', fx.getPreset().shape + ' ' + new Date().toLocaleTimeString());
+					if (!name) return;
+					const list = readProjects();
+					list.unshift({ name: name.trim(), preset: exportPreset() });
+					writeProjects(list.slice(0, 24));
+					renderProjects();
+					note('Saved project');
+				})
+			)
+		);
+		renderProjects();
+		return pane;
 	}
 
 	function buildPanel() {
-		panel.append(el('h1', { textContent: 'Particle Studio' }));
-		const pauseBtn = btn('Pause (Space)', togglePause);
-		studioSyncers.push(() => pauseBtn.classList.toggle('active', paused));
+		const tabBar = el('div', { className: 'tab-bar' });
+		const tabBody = el('div', { className: 'tab-body' });
 
-		panel.append(
-			section('Studio', [
-				el('div', { className: 'btns' }, [
-					btn('Randomize (R)', randomize),
-					pauseBtn,
-					btn('Fullscreen (F)', toggleFullscreen),
-					btn('Hide UI (H)', toggleUi),
-				]),
-			])
-		);
-		panel.append(buildCanvasSection());
-		panel.append(
-			section('Gallery', [
-				el('div', { className: 'btns' }, Object.keys(GALLERY).map((name) => btn(name, () => applyPreset(fromGallery(GALLERY[name]))))),
-			])
-		);
-		panel.append(
-			section('Monochrome', [
-				el('div', { className: 'btns' }, [
-					...Object.keys(PALETTES).map((name) => btn(name, () => applyPalette(PALETTES[name]))),
-					btn('Random tones', () => applyPalette(randomMonochrome())),
-					btn('Invert B/W', invertTones),
-				]),
-			])
-		);
-		Object.keys(SECTIONS).forEach((name) => {
-			const children = SECTIONS[name].map(addControl);
-			if (name === 'Framing') children.push(buildFramingExtras());
-			panel.append(section(name, children, name !== 'Formula'));
+		const builders = {
+			Create: buildCreateTab,
+			Arrange: buildArrangeTab,
+			Look: buildLookTab,
+			Motion: buildMotionTab,
+			Export: buildExportTab,
+		};
+
+		TABS.forEach((name) => {
+			const b = btn(name, () => setTab(name), { className: 'tab-btn' });
+			tabBtns[name] = b;
+			tabBar.append(b);
+			const pane = builders[name]();
+			tabPanes[name] = pane;
+			tabBody.append(pane);
 		});
-		panel.append(
-			section('Export', [
-				el('div', { className: 'btns' }, [
-					btn('Copy preset JSON', () => copyText(JSON.stringify(exportPreset()))),
-					btn('Copy share link', () => copyText(location.href.split('#')[0] + '#' + encodeURIComponent(JSON.stringify(exportPreset())))),
-					btn('Copy background snippet', () => copyText(snippet(false), 'Copied: paste before </body>')),
-					btn('Copy <particle-fx>', () => copyText(snippet(true), 'Copied: paste in your page')),
-					btn('Download HTML', () => download('particle-fx.html', pageHtml())),
-					btn('Import JSON', importJson),
-				]),
-			])
-		);
-		syncUI();
-		syncStudioUI();
+
+		panel.append(tabBar, tabBody);
+		setTab('Create');
 	}
 
-	const HOTKEYS = { r: randomize, ' ': togglePause, f: toggleFullscreen, h: toggleUi, m: toggleTool, g: toggleGuides };
-	document.addEventListener('keydown', (e) => {
-		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (e.target.matches('select, textarea, input[type=number], input[type=text]')) return;
-		const action = HOTKEYS[e.key.toLowerCase()];
-		if (!action) return;
-		e.preventDefault();
-		action();
-	});
+	new ResizeObserver(layoutFrame).observe(stage);
 
 	setInterval(() => {
 		const s = fx.stats();
 		const aspectTag = studio.aspect === 'fill' ? '' : ' · ' + studio.aspect;
 		stats.textContent = Math.round(s.fps) + ' fps · ' + s.n + ' pts' + aspectTag + ' · ' + s.w + '×' + s.h;
+		if (studio.showBounds) renderOverlay();
 	}, STATS_MS);
 
+	buildTopbar();
+	buildRail();
 	buildPanel();
+	syncUI();
+	syncStudioUI();
+	recordHistory(true);
 })();

@@ -1,7 +1,7 @@
 // Vanilla JS particle runtime: Canvas 2D, typed arrays, no dependencies, no WebGL.
 // Everything lives in one factory so the studio can inline its source verbatim into exports.
-// The exporter edits this source as text (drops defineElement, the formula default and the extra
-// return keys), so keep the defineElement function, the one-line formula default and the return line as they are.
+// The exporter edits this source as text (drops defineElement, unused custom defaults and extra
+// return keys), so keep defineElement, the one-line formula/sdf/cloud defaults and return line intact.
 function createParticleFX(SHAPES) {
 	const TAU = Math.PI * 2;
 	const HALF_PI = Math.PI / 2;
@@ -40,6 +40,10 @@ function createParticleFX(SHAPES) {
 	const DOME_LIFT = 0.72;
 	const DOME_CURVE = 0.45;
 	const DOME_MIN_LIFT = 0.2;
+	const GRAIN_GAIN = 0.42;
+	const DOF_DIM = 1.35;
+	const LINK_SAMPLE = 280;
+	const LINK_SPAN = 0.16;
 
 	// lighting: directions are in view space (+x right, +y up, +z toward the viewer)
 	const MAX_LIGHTS = 2;
@@ -97,17 +101,19 @@ function createParticleFX(SHAPES) {
 		shape: 'galaxy',
 		params: { a: 0.5, b: 0.5, c: 0.5 },
 		formula: { x: 'cos(u*TAU)*sin(v*PI)', y: 'cos(v*PI)', z: 'sin(u*TAU)*sin(v*PI)' },
+		sdf: 'sin(x*4)*cos(y*4)+sin(y*4)*cos(z*4)+sin(z*4)*cos(x*4)',
+		cloud: '',
 		count: 8000,
-		mods: { twist: 0, noise: 0, mirror: false, cut: 0, cutAngle: 0 },
+		mods: { twist: 0, noise: 0, mirror: false, cut: 0, cutAngle: 0, bend: 0, taper: 0, spherize: 0, curl: 0, radial: 1, hollow: 0, voxel: 0 },
 		motion: { speed: 1, spin: 0.25, yaw: 0, tilt: 0.35, swirl: 0, wave: 0, pulse: 0, morph: 6 },
 		color: { mode: 'index', stops: ['#383838', '#787878', '#bdbdbd', '#ffffff'] },
 		light: { mode: 'off', angle: 0.6, height: 0.5, speed: 0.5, strength: 1, ambient: 0.25, rim: 0.55, specular: 0.45 },
-		render: { bg: '#000000', transparent: false, trail: 0.35, size: 2, zoom: 1, x: 0, y: 0, smooth: true, quality: 'normal', auto: true },
+		render: { bg: '#000000', transparent: false, trail: 0.35, size: 2, zoom: 1, x: 0, y: 0, z: 0, smooth: true, style: 'soft', contrast: 1, gamma: 1, grain: 0, dof: 0, focus: 0, links: 0, quality: 'normal', auto: true },
 	};
 
-	// changing any of these needs the target points rebuilt
-	const HEAVY_KEYS = ['shape', 'seed', 'params', 'formula', 'count'];
-	const HEAVY_MODS = ['twist', 'noise', 'mirror'];
+	const HEAVY_KEYS = ['shape', 'seed', 'params', 'formula', 'sdf', 'cloud', 'count'];
+	const HEAVY_MODS = ['twist', 'noise', 'mirror', 'bend', 'taper', 'spherize', 'curl', 'radial', 'hollow', 'voxel'];
+	const LUT_KEYS = ['bg', 'contrast', 'gamma'];
 
 	function clone(obj) {
 		return JSON.parse(JSON.stringify(obj));
@@ -152,10 +158,10 @@ function createParticleFX(SHAPES) {
 		};
 	}
 
-	// host: element to fill (null = fixed full-screen background behind the page)
 	function mount(host, userPreset, opts) {
 		opts = opts || {};
 		const s = merge(clone(DEFAULTS), userPreset || {});
+		const maxPixels = opts.maxPixels || MAX_PIXELS;
 		const ownsHost = !host;
 		if (ownsHost) {
 			host = document.createElement('div');
@@ -173,10 +179,15 @@ function createParticleFX(SHAPES) {
 
 		const reduced = !opts.forceMotion && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const lut = new Uint32Array(PALETTE_SIZE * SHADE_LEVELS);
+		const grayRamp = new Uint8Array(PALETTE_SIZE);
 		const lightX = new Float32Array(MAX_LIGHTS);
 		const lightY = new Float32Array(MAX_LIGHTS);
 		const lightZ = new Float32Array(MAX_LIGHTS);
+		const linkX = new Float32Array(LINK_SAMPLE);
+		const linkY = new Float32Array(LINK_SAMPLE);
+		const linkG = new Uint8Array(LINK_SAMPLE);
 		const cursor = { x: 0, y: 0, gx: 0, gy: 0 };
+		const lastBounds = { minX: 0, maxX: 0, minY: 0, maxY: 0, cx: 0, cy: 0, w: 0, h: 0, empty: true };
 
 		let px, py, pz, tx, ty, tz, sp, pc, normX, normY, normZ;
 		let cap = 0;
@@ -213,6 +224,7 @@ function createParticleFX(SHAPES) {
 		let last = 0;
 		let playing = true;
 		let visible = true;
+		let svgCollector = null;
 
 		function tierOf() {
 			return TIERS[s.render.quality] || TIERS.normal;
@@ -237,7 +249,6 @@ function createParticleFX(SHAPES) {
 			normX = grow(normX, Float32Array);
 			normY = grow(normY, Float32Array);
 			normZ = grow(normZ, Float32Array);
-			// new particles start scattered and fly into the shape
 			for (let i = cap; i < count; i++) {
 				px[i] = (rnd() * 2 - 1) * SCATTER;
 				py[i] = (rnd() * 2 - 1) * SCATTER;
@@ -253,497 +264,774 @@ function createParticleFX(SHAPES) {
 			else if (mode === 'height') t = (o[1] + 1) / 2;
 			else if (mode === 'angle') t = Math.atan2(o[2], o[0]) / TAU + 0.5;
 			else if (mode === 'random') t = rnd();
-			else t = i / n;
-			return Math.max(0, Math.min(1, t)) * (PALETTE_SIZE - 1);
+			else t = i / (n || 1);
+			return Math.max(0, Math.min(255, (t * 255) | 0));
 		}
 
-		// monochrome stops x brightness -> packed ABGR gray; brightness is carried by alpha
 		function buildLut() {
-			const stops = s.color.stops.map(hexToGray);
-			if (stops.length < 2) stops.push(stops[0]);
-			const meanGray = stops.reduce((sum, g) => sum + g, 0) / stops.length;
-			const bgGray = hexToGray(s.render.bg);
-			bgCss = grayToHex(bgGray);
-			// dark ink on a light background: light removes ink instead of adding glow
-			ink = meanGray < bgGray;
-			const segments = stops.length - 1;
+			const bg = hexToGray(s.render.bg);
+			ink = bg > 127;
+			bgCss = grayToHex(bg);
+			const rawStops = Array.isArray(s.color.stops) && s.color.stops.length ? s.color.stops : DEFAULTS.color.stops;
+			const stops = rawStops.map(hexToGray);
+			const lastIdx = stops.length - 1;
+			const contrast = Math.max(0.2, Math.min(3, s.render.contrast || 1));
+			const gamma = Math.max(0.25, Math.min(3, s.render.gamma || 1));
+			const invGamma = 1 / gamma;
+
 			for (let c = 0; c < PALETTE_SIZE; c++) {
-				const pos = (c / (PALETTE_SIZE - 1)) * segments;
-				const k = Math.min(segments - 1, Math.floor(pos));
-				const u = pos - k;
-				const g = (stops[k] + (stops[k + 1] - stops[k]) * u) | 0;
-				const rgb = (g << 16) | (g << 8) | g;
-				for (let d = 0; d < SHADE_LEVELS; d++) {
-					const alpha = Math.round((255 * d) / SHADE_MAX);
-					lut[(c << SHADE_SHIFT) | d] = ((alpha << 24) | rgb) >>> 0;
+				const u = (c / (PALETTE_SIZE - 1)) * lastIdx;
+				const i0 = Math.min(lastIdx, u | 0);
+				const i1 = Math.min(lastIdx, i0 + 1);
+				const f = u - i0;
+				const g = stops[i0] + (stops[i1] - stops[i0]) * f;
+				grayRamp[c] = g | 0;
+				for (let sh = 0; sh < SHADE_LEVELS; sh++) {
+					let k = sh / SHADE_MAX;
+					k = Math.pow(Math.max(0, Math.min(1, k)), invGamma);
+					k = Math.max(0, Math.min(1, (k - 0.5) * contrast + 0.5));
+					let v;
+					if (ink) {
+						const base = g / 255;
+						const dark = base * (1 - INK_LIT) + (1 - k) * INK_LIT * (1 - base * 0.4);
+						v = Math.round((1 - Math.max(0, Math.min(1, dark))) * 255);
+					} else {
+						v = Math.round(Math.max(0, Math.min(255, g * k)));
+					}
+					const a = ink ? Math.round((1 - v / 255) * 255) : v;
+					lut[(c << SHADE_SHIFT) | sh] = ((a & 255) << 24) | ((v & 255) << 16) | ((v & 255) << 8) | (v & 255);
 				}
 			}
 		}
 
-		function build() {
-			n = Math.max(MIN_COUNT, Math.floor(s.count * tierOf().count * adapt));
+		function applyDeformers(o, i, rnd) {
+			const m = s.mods;
+			let x = o[0];
+			let y = o[1];
+			let z = o[2];
+
+			if (m.radial > 1) {
+				const copies = Math.max(1, Math.min(16, Math.round(m.radial)));
+				const ang = ((i % copies) * TAU) / copies;
+				const ca = Math.cos(ang);
+				const sa = Math.sin(ang);
+				const nx = x * ca - z * sa;
+				const nz = x * sa + z * ca;
+				x = nx;
+				z = nz;
+			}
+			if (m.mirror && i & 1) x = -x;
+			if (m.taper) {
+				const k = Math.max(0.08, 1 + y * m.taper * 0.75);
+				x *= k;
+				z *= k;
+			}
+			if (m.bend) {
+				const b = m.bend * 1.1;
+				const ang = y * b;
+				const ca = Math.cos(ang);
+				const sa = Math.sin(ang);
+				const rx = x + 1 / (b || 1e-4);
+				x = rx * ca - 1 / (b || 1e-4);
+				y = rx * sa;
+			}
+			if (m.twist) {
+				const ang = y * m.twist;
+				const ca = Math.cos(ang);
+				const sa = Math.sin(ang);
+				const nx = x * ca - z * sa;
+				const nz = x * sa + z * ca;
+				x = nx;
+				z = nz;
+			}
+			if (m.spherize) {
+				const r = Math.hypot(x, y, z) || 1;
+				const k = m.spherize;
+				const target = 1.02;
+				const blend = 1 + (target / r - 1) * k;
+				x *= blend;
+				y *= blend;
+				z *= blend;
+			}
+			if (m.curl) {
+				const c = m.curl * 0.45;
+				const f = 2.4;
+				const dx = Math.sin(y * f) * Math.cos(z * f) - Math.cos(x * f) * Math.sin(z * f);
+				const dy = Math.sin(z * f) * Math.cos(x * f) - Math.cos(y * f) * Math.sin(x * f);
+				const dz = Math.sin(x * f) * Math.cos(y * f) - Math.cos(z * f) * Math.sin(y * f);
+				x += dx * c;
+				y += dy * c;
+				z += dz * c;
+			}
+			if (m.hollow > 0) {
+				const r = Math.hypot(x, y, z);
+				const hole = m.hollow * 0.95;
+				if (r < hole && r > 1e-5) {
+					const push = hole / r;
+					x *= push;
+					y *= push;
+					z *= push;
+				}
+			}
+			if (m.voxel > 0) {
+				const step = 0.02 + m.voxel * 0.22;
+				x = Math.round(x / step) * step;
+				y = Math.round(y / step) * step;
+				z = Math.round(z / step) * step;
+			}
+			if (m.noise) {
+				x += (rnd() * 2 - 1) * m.noise;
+				y += (rnd() * 2 - 1) * m.noise;
+				z += (rnd() * 2 - 1) * m.noise;
+			}
+			o[0] = x;
+			o[1] = y;
+			o[2] = z;
+		}
+
+		function buildTargets(snap) {
+			const tier = tierOf();
+			const targetCount = Math.max(MIN_COUNT, Math.round(s.count * tier.count * adapt));
+			n = targetCount;
 			alloc(n);
-			const shape = SHAPES[s.shape] || SHAPES[DEFAULTS.shape];
+			const shapeDef = SHAPES[s.shape] || SHAPES.galaxy || Object.values(SHAPES)[0];
+			const gen = shapeDef.gen;
 			const rnd = mulberry32(s.seed);
 			const o = new Float32Array(3);
-			const mods = s.mods;
-			const mode = s.color.mode;
-			let sumX2 = 0;
-			let sumY2 = 0;
-			let sumZ2 = 0;
+			let minX = Infinity, maxX = -Infinity;
+			let minY = Infinity, maxY = -Infinity;
+			let minZ = Infinity, maxZ = -Infinity;
+
 			for (let i = 0; i < n; i++) {
-				shape.gen(i, n, rnd, s.params, o, s);
-				if (!isFinite(o[0] + o[1] + o[2])) o[0] = o[1] = o[2] = 0;
-				if (mods.mirror && i & 1) o[0] = -o[0];
-				if (mods.twist) {
-					const a = o[1] * mods.twist;
-					const c = Math.cos(a);
-					const sn = Math.sin(a);
-					const x = o[0] * c + o[2] * sn;
-					o[2] = o[2] * c - o[0] * sn;
-					o[0] = x;
-				}
-				if (mods.noise) {
-					o[0] += (rnd() - 0.5) * mods.noise;
-					o[1] += (rnd() - 0.5) * mods.noise;
-					o[2] += (rnd() - 0.5) * mods.noise;
-				}
+				o[0] = o[1] = o[2] = 0;
+				gen(i, n, rnd, s.params, o, s);
+				if (!isFinite(o[0])) o[0] = 0;
+				if (!isFinite(o[1])) o[1] = 0;
+				if (!isFinite(o[2])) o[2] = 0;
+				applyDeformers(o, i, rnd);
 				tx[i] = o[0];
 				ty[i] = o[1];
 				tz[i] = o[2];
-				sumX2 += o[0] * o[0];
-				sumY2 += o[1] * o[1];
-				sumZ2 += o[2] * o[2];
-				pc[i] = colorIndex(mode, i, o, rnd);
+				if (snap) {
+					px[i] = o[0];
+					py[i] = o[1];
+					pz[i] = o[2];
+				}
+				pc[i] = colorIndex(s.color.mode, i, o, rnd);
+				if (o[0] < minX) minX = o[0];
+				if (o[0] > maxX) maxX = o[0];
+				if (o[1] < minY) minY = o[1];
+				if (o[1] > maxY) maxY = o[1];
+				if (o[2] < minZ) minZ = o[2];
+				if (o[2] > maxZ) maxZ = o[2];
 			}
-			// detect thin planar shapes via RMS spread so studio light sweeps smoothly across their face
-			const rmsX = Math.sqrt(sumX2 / n);
-			const rmsY = Math.sqrt(sumY2 / n);
-			const rmsZ = Math.sqrt(sumZ2 / n);
-			const maxRms = Math.max(rmsX, rmsY, rmsZ, NORMAL_EPS);
-			const flatX = rmsX < maxRms * FLAT_RATIO ? 1 : 0;
-			const flatY = rmsY < maxRms * FLAT_RATIO ? 1 : 0;
-			const flatZ = rmsZ < maxRms * FLAT_RATIO ? 1 : 0;
-			const flatAxis = flatX + flatY + flatZ === 1 ? (flatZ ? 3 : flatY ? 2 : 1) : 0;
-			const liftBase = DOME_LIFT * maxRms;
-			const invSpan2 = 1 / (maxRms * maxRms * 2 + NORMAL_EPS);
+
+			const cx = (minX + maxX) * 0.5;
+			const cy = (minY + maxY) * 0.5;
+			const cz = (minZ + maxZ) * 0.5;
+			const sx = maxX - minX;
+			const sy = maxY - minY;
+			const sz = maxZ - minZ;
+			const maxSpan = Math.max(sx, sy, sz, NORMAL_EPS);
+			const flatZ = sz / maxSpan < FLAT_RATIO;
+			const flatY = sy / maxSpan < FLAT_RATIO;
+
 			for (let i = 0; i < n; i++) {
-				let nx = tx[i];
-				let ny = ty[i];
-				let nz = tz[i];
-				if (flatAxis) {
-					const planar2 = flatAxis === 3 ? nx * nx + ny * ny : flatAxis === 2 ? nx * nx + nz * nz : ny * ny + nz * nz;
-					const lift = liftBase * Math.max(DOME_MIN_LIFT, 1 - planar2 * invSpan2 * DOME_CURVE);
-					if (flatAxis === 3) nz += lift;
-					else if (flatAxis === 2) ny += lift;
-					else nx += lift;
+				let nx = tx[i] - cx;
+				let ny = ty[i] - cy;
+				let nz = tz[i] - cz;
+				if (flatZ) {
+					const r2 = (nx * nx + ny * ny) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
+					nz += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
+				} else if (flatY) {
+					const r2 = (nx * nx + nz * nz) / (maxSpan * maxSpan * 0.25 + NORMAL_EPS);
+					ny += Math.max(DOME_MIN_LIFT, DOME_LIFT * (1 - r2 * DOME_CURVE)) * maxSpan * 0.5;
 				}
 				const len = Math.hypot(nx, ny, nz);
 				if (len > NORMAL_EPS) {
-					const inv = 1 / len;
-					normX[i] = nx * inv;
-					normY[i] = ny * inv;
-					normZ[i] = nz * inv;
+					normX[i] = nx / len;
+					normY[i] = ny / len;
+					normZ[i] = nz / len;
 				} else {
 					normX[i] = 0;
-					normY[i] = 0;
-					normZ[i] = 1;
+					normY = normY;
+					normY[i] = 1;
+					normZ[i] = 0;
 				}
 			}
+			progress = snap ? 1 : 0;
 		}
 
-		function applySize() {
-			const cw = Math.max(1, host.clientWidth);
-			const ch = Math.max(1, host.clientHeight);
-			const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
-			const k = Math.min(dpr * tierOf().scale, Math.sqrt(MAX_PIXELS / (cw * ch)));
-			const w = Math.max(MIN_SIDE, Math.floor(cw * k));
-			const h = Math.max(MIN_SIDE, Math.floor(ch * k));
-			if (w !== rw || h !== rh) {
-				rw = w;
-				rh = h;
-				canvas.width = w;
-				canvas.height = h;
-				off.width = w;
-				off.height = h;
-				image = octx.createImageData(w, h);
-				buf = new Uint32Array(image.data.buffer);
+		function rebuildColors() {
+			const rnd = mulberry32(s.seed + 17);
+			const o = new Float32Array(3);
+			for (let i = 0; i < n; i++) {
+				o[0] = tx[i];
+				o[1] = ty[i];
+				o[2] = tz[i];
+				pc[i] = colorIndex(s.color.mode, i, o, rnd);
 			}
 		}
 
-		// view-space direction (azimuth, elevation) -> object space, so lights stay fixed to the camera
-		function aim(k, az, el) {
+		function setLightVec(idx, az, el) {
 			const ce = Math.cos(el);
-			const lx = ce * Math.sin(az);
-			const ly = Math.sin(el);
-			const lz = ce * Math.cos(az);
-			const y = ly * cosP + lz * sinP;
-			const z1 = lz * cosP - ly * sinP;
-			lightX[k] = lx * cosY - z1 * sinY;
-			lightY[k] = y;
-			lightZ[k] = lx * sinY + z1 * cosY;
+			lightX[idx] = Math.sin(az) * ce;
+			lightY[idx] = Math.sin(el);
+			lightZ[idx] = Math.cos(az) * ce;
 		}
 
-		function aimRim(az, el) {
-			const ce = Math.cos(el);
-			const lx = ce * Math.sin(az);
-			const ly = Math.sin(el);
-			const lz = ce * Math.cos(az);
-			const y = ly * cosP + lz * sinP;
-			const z1 = lz * cosP - ly * sinP;
-			rimX = lx * cosY - z1 * sinY;
-			rimY = y;
-			rimZ = lx * sinY + z1 * cosY;
-		}
-
-		function setLights(dt) {
-			const l = s.light;
-			const el = l.height * HALF_PI;
-			viewX = -cosP * sinY;
-			viewY = sinP;
-			viewZ = cosP * cosY;
-			if (l.mode === 'studio') {
-				aim(0, l.angle, el);
-				aim(1, l.angle + FILL_AZ, FILL_EL);
-				aimRim(l.angle + RIM_AZ, RIM_EL);
-				lights = 2;
-			} else if (l.mode === 'dynamic') {
-				const az = l.angle + time * l.speed;
-				aim(0, az, el + DYNAMIC_BOB * Math.sin(time * l.speed * BOB_RATE));
-				aimRim(az + RIM_AZ, RIM_EL);
-				lights = 1;
-			} else if (l.mode === 'cursor') {
-				const ease = 1 - Math.exp(-LIGHT_EASE * dt);
-				cursor.x += (cursor.gx - cursor.x) * ease;
-				cursor.y += (cursor.gy - cursor.y) * ease;
-				const az = cursor.x * HALF_PI;
-				aim(0, az, cursor.y * HALF_PI);
-				aimRim(az + RIM_AZ, RIM_EL);
-				lights = 1;
-			} else {
+		function updateLights(dt) {
+			const L = s.light;
+			if (L.mode === 'off') {
 				lights = 0;
 				return;
 			}
+			lights = MAX_LIGHTS;
+			let az = L.angle;
+			let el = L.height * HALF_PI;
+			if (L.mode === 'dynamic') {
+				az += time * L.speed;
+				el += Math.sin(time * BOB_RATE) * DYNAMIC_BOB;
+			} else if (L.mode === 'cursor') {
+				const ease = 1 - Math.exp(-LIGHT_EASE * dt);
+				cursor.x += (cursor.gx - cursor.x) * ease;
+				cursor.y += (cursor.gy - cursor.y) * ease;
+				az = cursor.x * Math.PI * 0.85;
+				el = -cursor.y * HALF_PI * 0.85;
+			}
+			setLightVec(0, az, el);
+			setLightVec(1, az + FILL_AZ, el + FILL_EL);
+
+			const ce = Math.cos(RIM_EL);
+			rimX = Math.sin(az + RIM_AZ) * ce;
+			rimY = Math.sin(RIM_EL);
+			rimZ = Math.cos(az + RIM_AZ) * ce;
+
 			const hx = lightX[0] + viewX;
 			const hy = lightY[0] + viewY;
 			const hz = lightZ[0] + viewZ;
-			const hlen = Math.hypot(hx, hy, hz);
-			if (hlen > NORMAL_EPS) {
-				const inv = 1 / hlen;
-				halfX = hx * inv;
-				halfY = hy * inv;
-				halfZ = hz * inv;
+			const hl = Math.hypot(hx, hy, hz) || 1;
+			halfX = hx / hl;
+			halfY = hy / hl;
+			halfZ = hz / hl;
+		}
+
+		function resize() {
+			const rect = host.getBoundingClientRect();
+			const cssW = Math.max(MIN_SIDE, Math.round(rect.width));
+			const cssH = Math.max(MIN_SIDE, Math.round(rect.height));
+			const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+			const tier = tierOf();
+			let w = Math.max(MIN_SIDE, Math.round(cssW * dpr * tier.scale));
+			let h = Math.max(MIN_SIDE, Math.round(cssH * dpr * tier.scale));
+			if (w * h > maxPixels) {
+				const k = Math.sqrt(maxPixels / (w * h));
+				w = Math.max(MIN_SIDE, Math.round(w * k));
+				h = Math.max(MIN_SIDE, Math.round(h * k));
+			}
+			if (w === rw && h === rh) return;
+			rw = w;
+			rh = h;
+			canvas.width = rw;
+			canvas.height = rh;
+			off.width = rw;
+			off.height = rh;
+			image = octx.createImageData(rw, rh);
+			buf = new Uint32Array(image.data.buffer);
+			ctx.fillStyle = bgCss;
+			if (!s.render.transparent) ctx.fillRect(0, 0, rw, rh);
+		}
+
+		function plotPixel(x, y, col) {
+			if (x < 0 || y < 0 || x >= rw || y >= rh) return;
+			const idx = y * rw + x;
+			const dst = buf[idx];
+			if (ink) {
+				if ((col >>> 24) > (dst >>> 24)) buf[idx] = col;
 			} else {
-				halfX = viewX;
-				halfY = viewY;
-				halfZ = viewZ;
+				const a = (col & 255) + (dst & 255);
+				const v = a > 255 ? 255 : a;
+				buf[idx] = (v << 24) | (v << 16) | (v << 8) | v;
 			}
 		}
 
-		// soft dot: keep the brightest of the overlapping particles, no color blending
-		function plot(at, base, level) {
-			const color = lut[base | ((Math.min(level * SPLAT_GAIN, SHADE_MAX) + 0.5) | 0)];
-			if (color >>> 24 > buf[at] >>> 24) buf[at] = color;
-		}
-
-		// one fused pass per frame: motion -> spring toward target -> project -> cut -> light -> write pixel
-		function render(dt) {
-			const m = s.motion;
-			const r = s.render;
-			const l = s.light;
-			const mods = s.mods;
-			const sdt = dt * m.speed;
-			time += sdt;
-			yaw += m.spin * sdt;
-			cosY = Math.cos(m.yaw + yaw);
-			sinY = Math.sin(m.yaw + yaw);
-			cosP = Math.cos(m.tilt);
-			sinP = Math.sin(m.tilt);
-			setLights(dt);
-			const lightCount = lights;
-			const ambient = l.ambient;
-			const strength = l.strength;
-			const specWeight = l.specular * SPEC_GAIN;
-			const rimWeight = l.rim * (lightCount > 1 ? 1 : RIM_SUBTLE);
-			const l0x = lightX[0];
-			const l0y = lightY[0];
-			const l0z = lightZ[0];
-			const l1x = lightX[1];
-			const l1y = lightY[1];
-			const l1z = lightZ[1];
-			const a0 = 1 - Math.exp(-m.morph * dt);
-			const scale = 1 + m.pulse * SIN[((time * PULSE_RATE * LUT_SCALE) | 0) & LUT_MASK];
-			const swirl = m.swirl;
-			const wave = m.wave;
-			const hasCut = mods.cut > 0;
-			const cutPos = (mods.cut * 2 - 1) * CUT_RADIUS;
-			const cutCos = hasCut ? Math.cos(mods.cutAngle) : 1;
-			const cutSin = hasCut ? Math.sin(mods.cutAngle) : 0;
-			const cx = rw * (0.5 + r.x);
-			const cy = rh * (0.5 + r.y);
-			const S = Math.min(rw, rh) * BASE_SCALE * r.zoom;
-			const size = Math.max(1, Math.round(r.size));
-			const smooth = r.smooth && tierOf().smooth;
-			const active = Math.floor(n * progress);
-
-			buf.fill(0);
-			for (let i = 0; i < active; i++) {
-				let x = tx[i] * scale;
-				let y = ty[i] * scale;
-				let z = tz[i] * scale;
-				let swC = 1;
-				let swS = 0;
-				if (swirl !== 0) {
-					const k = (((swirl * time) / (SWIRL_CORE + Math.sqrt(x * x + z * z))) * LUT_SCALE | 0) & LUT_MASK;
-					swC = COS[k];
-					swS = SIN[k];
-					const nx = x * swC + z * swS;
-					z = z * swC - x * swS;
-					x = nx;
+		function plotSplat(fx, fy, cIdx, shade, size, style) {
+			const ix = fx | 0;
+			const iy = fy | 0;
+			if (ix < -3 || iy < -3 || ix >= rw + 3 || iy >= rh + 3) return;
+			const sh = Math.max(0, Math.min(SHADE_MAX, shade | 0));
+			if (style === 'cross') {
+				const col = lut[(cIdx << SHADE_SHIFT) | sh];
+				plotPixel(ix, iy, col);
+				const arm = Math.max(1, size | 0);
+				for (let d = 1; d <= arm; d++) {
+					plotPixel(ix - d, iy, col);
+					plotPixel(ix + d, iy, col);
+					plotPixel(ix, iy - d, col);
+					plotPixel(ix, iy + d, col);
 				}
-				if (wave !== 0) y += wave * SIN[(((x * WAVE_FREQ + time * WAVE_RATE) * LUT_SCALE) | 0) & LUT_MASK];
-
-				const a = a0 * sp[i];
-				x = px[i] += (x - px[i]) * a;
-				y = py[i] += (y - py[i]) * a;
-				z = pz[i] += (z - pz[i]) * a;
-
-				const x1 = x * cosY + z * sinY;
-				const z1 = z * cosY - x * sinY;
-				const y2 = y * cosP - z1 * sinP;
-				const z2 = y * sinP + z1 * cosP;
-				if (hasCut && x1 * cutCos + y2 * cutSin < cutPos) continue;
-				const depth = CAM_DIST - z2;
-				if (depth < MIN_DEPTH) continue;
-				const f = (S * CAM_DIST) / depth;
-				const scrX = cx + x1 * f;
-				const scrY = cy - y2 * f;
-
-				// brightness = depth fade x light; far particles fade toward the background
-				const d = Math.min(1, Math.max(0, z2 * DEPTH_RANGE + 0.5));
-				let shade = MIN_FADE + (1 - MIN_FADE) * d;
-				if (lightCount) {
-					let nx = normX[i];
-					let ny = normY[i];
-					let nz = normZ[i];
-					if (swirl !== 0) {
-						const rnx = nx * swC + nz * swS;
-						nz = nz * swC - nx * swS;
-						nx = rnx;
+				return;
+			}
+			if (style === 'halftone') {
+				const radius = Math.max(0.6, (0.5 + (sh / SHADE_MAX) * 1.45) * (size * 0.72));
+				const radI = Math.ceil(radius);
+				const r2 = radius * radius;
+				const col = lut[(cIdx << SHADE_SHIFT) | sh];
+				for (let dy = -radI; dy <= radI; dy++) {
+					for (let dx = -radI; dx <= radI; dx++) {
+						if (dx * dx + dy * dy <= r2) plotPixel(ix + dx, iy + dy, col);
 					}
-					let sum = 0;
-					const kdot = (nx * l0x + ny * l0y + nz * l0z + KEY_WRAP) * INV_KEY_WRAP;
-					if (kdot > 0) sum += kdot;
-					if (lightCount > 1) {
-						const fdot = (nx * l1x + ny * l1y + nz * l1z + FILL_WRAP) * INV_FILL_WRAP;
-						if (fdot > 0) sum += fdot * FILL_WEIGHT;
+				}
+				return;
+			}
+			if (style === 'crisp' || !s.render.smooth || !tierOf().smooth) {
+				const col = lut[(cIdx << SHADE_SHIFT) | sh];
+				const r = Math.max(1, Math.round(size));
+				const off0 = -((r - 1) >> 1);
+				for (let dy = 0; dy < r; dy++) {
+					for (let dx = 0; dx < r; dx++) {
+						plotPixel(ix + off0 + dx, iy + off0 + dy, col);
 					}
-					if (specWeight > 0) {
-						const ndoth = nx * halfX + ny * halfY + nz * halfZ;
-						if (ndoth > 0) {
-							const s2 = ndoth * ndoth;
-							const s4 = s2 * s2;
-							const s8 = s4 * s4;
-							sum += s8 * s8 * specWeight;
+				}
+				return;
+			}
+			const wx = fx - ix;
+			const wy = fy - iy;
+			const w00 = (1 - wx) * (1 - wy);
+			const w10 = wx * (1 - wy);
+			const w01 = (1 - wx) * wy;
+			const w11 = wx * wy;
+			const base = cIdx << SHADE_SHIFT;
+			const g = Math.min(SHADE_MAX, sh * SPLAT_GAIN);
+			if (size <= 1.2) {
+				plotPixel(ix, iy, lut[base | Math.min(SHADE_MAX, (g * w00) | 0)]);
+				plotPixel(ix + 1, iy, lut[base | Math.min(SHADE_MAX, (g * w10) | 0)]);
+				plotPixel(ix, iy + 1, lut[base | Math.min(SHADE_MAX, (g * w01) | 0)]);
+				plotPixel(ix + 1, iy + 1, lut[base | Math.min(SHADE_MAX, (g * w11) | 0)]);
+			} else {
+				const rad = size >= 2.5 ? 2 : 1;
+				for (let dy = -rad + 1; dy <= rad; dy++) {
+					for (let dx = -rad + 1; dx <= rad; dx++) {
+						const dist = Math.hypot(dx - wx, dy - wy);
+						const fall = 1 - dist / (rad + 0.65);
+						if (fall > 0) {
+							plotPixel(ix + dx, iy + dy, lut[base | Math.min(SHADE_MAX, (sh * fall * 1.15) | 0)]);
 						}
 					}
-					if (rimWeight > 0) {
-						const ndotv = nx * viewX + ny * viewY + nz * viewZ;
-						const edge = 1 - (ndotv < 0 ? -ndotv : ndotv);
-						const rimDir = nx * rimX + ny * rimY + nz * rimZ;
-						if (rimDir > -RIM_BIAS) sum += edge * edge * (rimDir + RIM_BIAS) * INV_RIM_BIAS * rimWeight;
-					}
-					const lit = sum * strength;
-					const mapped = (lit * (1 + lit * TONE_WHITE)) / (1 + lit);
-					const bright = Math.min(1, ambient + (1 - ambient) * mapped);
-					shade *= ink ? 1 - INK_LIT * bright : bright;
-				}
-
-				const base = pc[i] << SHADE_SHIFT;
-				const sx = scrX | 0;
-				const sy = scrY | 0;
-				if (smooth) {
-					if (scrX < 0 || scrY < 0 || sx >= rw - 1 || sy >= rh - 1) continue;
-					const wx = scrX - sx;
-					const wy = scrY - sy;
-					const peak = shade * SHADE_MAX;
-					const at = sy * rw + sx;
-					plot(at, base, peak * (1 - wx) * (1 - wy));
-					plot(at + 1, base, peak * wx * (1 - wy));
-					plot(at + rw, base, peak * (1 - wx) * wy);
-					plot(at + rw + 1, base, peak * wx * wy);
-				} else {
-					const side = d >= NEAR_DEPTH ? size : Math.max(1, size - 1);
-					if (scrX < 0 || scrY < 0 || sx > rw - side || sy > rh - side) continue;
-					const color = lut[base | ((shade * SHADE_MAX + 0.5) | 0)];
-					let at = sy * rw + sx;
-					for (let row = 0; row < side; row++, at += rw) {
-						for (let col = 0; col < side; col++) buf[at + col] = color;
-					}
 				}
 			}
-			octx.putImageData(image, 0, 0);
+		}
 
-			// trails = fade the previous frame instead of storing history
-			ctx.globalAlpha = 1 - r.trail;
-			if (r.transparent) {
-				ctx.globalCompositeOperation = 'destination-out';
-				ctx.fillStyle = '#000';
+		function renderScene(dt, targetCtx, w, h, collectSvg) {
+			const m = s.motion;
+			const r = s.render;
+			const L = s.light;
+			const mods = s.mods;
+			const stepDt = reduced ? 0 : dt * m.speed;
+			if (!collectSvg) {
+				time += stepDt;
+				yaw += stepDt * m.spin;
+			}
+			const totalYaw = yaw + m.yaw;
+			const totalTilt = m.tilt;
+
+			cosY = COS[((totalYaw * LUT_SCALE) | 0) & LUT_MASK];
+			sinY = SIN[((totalYaw * LUT_SCALE) | 0) & LUT_MASK];
+			cosP = COS[((totalTilt * LUT_SCALE) | 0) & LUT_MASK];
+			sinP = SIN[((totalTilt * LUT_SCALE) | 0) & LUT_MASK];
+
+			updateLights(dt);
+
+			const morphRate = 1 - Math.exp(-m.morph * dt);
+			const doMorph = progress < 0.999 && !collectSvg;
+			if (doMorph) progress = Math.min(1, progress + morphRate * 0.35);
+
+			const minDim = Math.min(w, h);
+			const projScale = minDim * BASE_SCALE * r.zoom * CAM_DIST;
+			const ox = (0.5 + r.x) * w;
+			const oy = (0.5 + r.y) * h;
+			const zShift = r.z || 0;
+
+			const cut = mods.cut || 0;
+			const hasCut = cut > 0.001;
+			const cutCos = hasCut ? Math.cos(mods.cutAngle || 0) : 1;
+			const cutSin = hasCut ? Math.sin(mods.cutAngle || 0) : 0;
+			const cutPlane = (0.5 - cut) * 2 * CUT_RADIUS;
+
+			const doSwirl = Math.abs(m.swirl) > 0.001;
+			const doWave = Math.abs(m.wave) > 0.001;
+			const doPulse = Math.abs(m.pulse) > 0.001;
+			const pulseMul = doPulse ? 1 + Math.sin(time * PULSE_RATE) * m.pulse : 1;
+
+			const hasGrain = (r.grain || 0) > 0.001;
+			const grainAmt = (r.grain || 0) * GRAIN_GAIN;
+			const hasDof = (r.dof || 0) > 0.001;
+			const focusDepth = CAM_DIST - (r.focus || 0);
+			const dofAmt = r.dof || 0;
+			const doLinks = !collectSvg && (r.links || 0) > 0.01;
+			const linkStep = doLinks ? Math.max(1, (n / LINK_SAMPLE) | 0) : 1;
+			let linkCount = 0;
+
+			let bMinX = Infinity, bMaxX = -Infinity;
+			let bMinY = Infinity, bMaxY = -Infinity;
+
+			if (!collectSvg) buf.fill(0);
+
+			for (let i = 0; i < n; i++) {
+				if (doMorph) {
+					const k = Math.min(1, morphRate * sp[i]);
+					px[i] += (tx[i] - px[i]) * k;
+					py[i] += (ty[i] - py[i]) * k;
+					pz[i] += (tz[i] - pz[i]) * k;
+				}
+				let x = px[i] * pulseMul;
+				let y = py[i] * pulseMul;
+				let z = pz[i] * pulseMul;
+
+				if (doSwirl) {
+					const r2 = x * x + z * z;
+					const ang = (time * m.swirl) / (SWIRL_CORE + r2);
+					const idx = ((ang * LUT_SCALE) | 0) & LUT_MASK;
+					const ca = COS[idx];
+					const sa = SIN[idx];
+					const nx = x * ca - z * sa;
+					z = x * sa + z * ca;
+					x = nx;
+				}
+				if (doWave) {
+					y += Math.sin(x * WAVE_FREQ + time * WAVE_RATE) * m.wave;
+				}
+
+				if (hasCut) {
+					const projCut = x * cutCos + y * cutSin;
+					if (projCut > cutPlane) continue;
+				}
+
+				const x1 = x * cosY - z * sinY;
+				const z1 = x * sinY + z * cosY;
+				const y2 = y * cosP - z1 * sinP;
+				const z2 = y * sinP + z1 * cosP;
+
+				const depth = CAM_DIST - (z2 + zShift);
+				if (depth < MIN_DEPTH) continue;
+
+				const invD = 1 / depth;
+				const sx = ox + x1 * projScale * invD;
+				const sy = oy - y2 * projScale * invD;
+
+				const nxNorm = sx / w - 0.5;
+				const nyNorm = sy / h - 0.5;
+				if (nxNorm < bMinX) bMinX = nxNorm;
+				if (nxNorm > bMaxX) bMaxX = nxNorm;
+				if (nyNorm < bMinY) bMinY = nyNorm;
+				if (nyNorm > bMaxY) bMaxY = nyNorm;
+
+				const dFade = Math.max(MIN_FADE, Math.min(1, 1 - (depth - NEAR_DEPTH * CAM_DIST) * DEPTH_RANGE));
+				let shade = dFade;
+
+				if (lights > 0) {
+					const rnx = normX[i] * cosY - normZ[i] * sinY;
+					const rnz1 = normX[i] * sinY + normZ[i] * cosY;
+					const rny = normY[i] * cosP - rnz1 * sinP;
+					const rnz = normY[i] * sinP + rnz1 * cosP;
+
+					const kd = Math.max(0, (rnx * lightX[0] + rny * lightY[0] + rnz * lightZ[0] + KEY_WRAP) * INV_KEY_WRAP);
+					const fd = Math.max(0, (rnx * lightX[1] + rny * lightY[1] + rnz * lightZ[1] + FILL_WRAP) * INV_FILL_WRAP) * FILL_WEIGHT;
+					const rimDot = 1 - Math.abs(rnz);
+					const rimDir = Math.max(0, (rnx * rimX + rny * rimY + rnz * rimZ + RIM_BIAS) * INV_RIM_BIAS);
+					const rimVal = rimDot * rimDot * (RIM_SUBTLE + rimDir) * L.rim;
+					const specDot = Math.max(0, rnx * halfX + rny * halfY + rnz * halfZ);
+					const specVal = Math.pow(specDot, 10) * SPEC_GAIN * L.specular;
+
+					const lit = L.ambient + (kd + fd) * L.strength + rimVal + specVal * TONE_WHITE;
+					shade = Math.max(0, Math.min(1, dFade * lit));
+				}
+
+				let ptSize = r.size;
+				if (hasDof) {
+					const blur = Math.abs(depth - focusDepth) * dofAmt;
+					ptSize = Math.min(4, ptSize + blur * 1.4);
+					shade *= Math.max(0.18, 1 - blur * DOF_DIM * 0.45);
+				}
+
+				if (hasGrain) {
+					const hsh = (((i * 2654435761) ^ ((sx | 0) * 374761393) ^ ((sy | 0) * 668265263)) >>> 0) / 4294967296;
+					shade = Math.max(0, Math.min(1, shade + (hsh - 0.5) * grainAmt));
+				}
+
+				const shadeLvl = (shade * SHADE_MAX) | 0;
+				const cIdx = pc[i];
+
+				if (collectSvg) {
+					if (sx >= -10 && sy >= -10 && sx <= w + 10 && sy <= h + 10) {
+						svgCollector.push({ x: sx, y: sy, z: depth, r: ptSize * (r.style === 'halftone' ? 0.5 + shade : 0.65), col: lut[(cIdx << SHADE_SHIFT) | shadeLvl], shade });
+					}
+					continue;
+				}
+
+				if (doLinks && i % linkStep === 0 && linkCount < LINK_SAMPLE && sx >= 0 && sy >= 0 && sx < w && sy < h) {
+					linkX[linkCount] = sx;
+					linkY[linkCount] = sy;
+					linkG[linkCount] = grayRamp[cIdx];
+					linkCount++;
+				}
+
+				plotSplat(sx, sy, cIdx, shadeLvl, ptSize, r.style || 'soft');
+			}
+
+			if (bMinX <= bMaxX) {
+				lastBounds.minX = bMinX;
+				lastBounds.maxX = bMaxX;
+				lastBounds.minY = bMinY;
+				lastBounds.maxY = bMaxY;
+				lastBounds.cx = (bMinX + bMaxX) * 0.5;
+				lastBounds.cy = (bMinY + bMaxY) * 0.5;
+				lastBounds.w = bMaxX - bMinX;
+				lastBounds.h = bMaxY - bMinY;
+				lastBounds.empty = false;
 			} else {
-				ctx.fillStyle = bgCss;
+				lastBounds.empty = true;
 			}
-			ctx.fillRect(0, 0, rw, rh);
-			ctx.globalAlpha = 1;
-			ctx.globalCompositeOperation = 'source-over';
-			ctx.drawImage(off, 0, 0);
+
+			if (collectSvg) return;
+
+			octx.putImageData(image, 0, 0);
+			if (r.transparent) {
+				targetCtx.clearRect(0, 0, w, h);
+			} else if (r.trail > 0.005) {
+				targetCtx.globalAlpha = 1 - r.trail;
+				targetCtx.fillStyle = bgCss;
+				targetCtx.fillRect(0, 0, w, h);
+				targetCtx.globalAlpha = 1;
+			} else {
+				targetCtx.fillStyle = bgCss;
+				targetCtx.fillRect(0, 0, w, h);
+			}
+
+			targetCtx.drawImage(off, 0, 0);
+
+			if (doLinks && linkCount > 1) {
+				const maxDist = minDim * LINK_SPAN * (0.4 + r.links * 0.9);
+				const maxD2 = maxDist * maxDist;
+				targetCtx.save();
+				targetCtx.lineWidth = 0.75;
+				const strokeGray = ink ? 24 : 230;
+				for (let a = 0; a < linkCount; a++) {
+					const ax = linkX[a];
+					const ay = linkY[a];
+					let linksForPt = 0;
+					for (let b = a + 1; b < linkCount && linksForPt < 3; b++) {
+						const dx = ax - linkX[b];
+						const dy = ay - linkY[b];
+						const d2 = dx * dx + dy * dy;
+						if (d2 > 9 && d2 < maxD2) {
+							const alpha = (1 - Math.sqrt(d2) / maxDist) * 0.28 * r.links;
+							targetCtx.strokeStyle = 'rgba(' + strokeGray + ',' + strokeGray + ',' + strokeGray + ',' + alpha.toFixed(3) + ')';
+							targetCtx.beginPath();
+							targetCtx.moveTo(ax, ay);
+							targetCtx.lineTo(linkX[b], linkY[b]);
+							targetCtx.stroke();
+							linksForPt++;
+						}
+					}
+				}
+				targetCtx.restore();
+			}
 		}
 
-		function retarget(value) {
-			adapt = value;
-			slow = 0;
-			fast = 0;
-			cost = 0;
-			build();
-		}
-
-		// shed particles when the frame cost is too high, win them back when there is headroom
-		function adaptQuality(budget) {
+		function adaptQuality(frameMs) {
+			if (!s.render.auto) return;
+			const budget = 1000 / tierOf().fps;
+			cost = cost ? cost + (frameMs - cost) * SMOOTHING : frameMs;
 			const load = cost / budget;
 			if (load > LOAD_HIGH) {
+				slow++;
 				fast = 0;
-				if (++slow >= DOWN_FRAMES && adapt > MIN_ADAPT) retarget(adapt * ADAPT_DOWN);
-			} else if (load < LOAD_LOW && adapt < 1) {
+				if (slow >= DOWN_FRAMES && adapt > MIN_ADAPT) {
+					adapt = Math.max(MIN_ADAPT, adapt * ADAPT_DOWN);
+					slow = 0;
+					buildTargets(true);
+				}
+			} else if (load < LOAD_LOW) {
+				fast++;
 				slow = 0;
-				if (++fast >= UP_FRAMES) retarget(Math.min(1, adapt * ADAPT_UP));
-			} else {
-				slow = 0;
-				fast = 0;
+				if (fast >= UP_FRAMES && adapt < 1) {
+					adapt = Math.min(1, adapt * ADAPT_UP);
+					fast = 0;
+					buildTargets(true);
+				}
 			}
 		}
 
-		function frame(now) {
-			raf = requestAnimationFrame(frame);
-			const budget = 1000 / tierOf().fps;
-			const elapsed = now - last;
-			if (elapsed < budget - FRAME_SLACK) return;
+		function tick(now) {
+			if (!playing || !visible) {
+				raf = 0;
+				return;
+			}
+			const tier = tierOf();
+			const minGap = 1000 / tier.fps - FRAME_SLACK;
+			if (last && now - last < minGap) {
+				raf = requestAnimationFrame(tick);
+				return;
+			}
+			const dt = last ? Math.min(MAX_DT, (now - last) / 1000) : 1 / 60;
 			last = now;
-			const start = performance.now();
-			render(Math.min(elapsed / 1000, MAX_DT));
-			cost += (performance.now() - start - cost) * SMOOTHING;
-			fps += (1000 / elapsed - fps) * SMOOTHING;
-			if (s.render.auto) adaptQuality(budget);
+			if (dt > 0) fps += (1 / dt - fps) * SMOOTHING;
+
+			const t0 = performance.now();
+			renderScene(dt, ctx, rw, rh, false);
+			adaptQuality(performance.now() - t0);
+			raf = requestAnimationFrame(tick);
 		}
 
-		function wake() {
-			if (raf || !playing || !visible || reduced) return;
-			last = performance.now();
-			raf = requestAnimationFrame(frame);
-		}
-
-		function sleep() {
-			cancelAnimationFrame(raf);
-			raf = 0;
-		}
-
-		function snap() {
-			px.set(tx.subarray(0, n));
-			py.set(ty.subarray(0, n));
-			pz.set(tz.subarray(0, n));
-		}
-
-		// not animating (paused, hidden or reduced motion): show the settled state immediately
-		function refresh() {
-			if (raf) return;
-			cursor.x = cursor.gx;
-			cursor.y = cursor.gy;
-			snap();
-			render(0);
-		}
-
-		function onPointer(e) {
-			const rect = canvas.getBoundingClientRect();
-			if (!rect.width || !rect.height) return;
-			cursor.gx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-			cursor.gy = 1 - ((e.clientY - rect.top) / rect.height) * 2;
-			refresh();
-		}
-
-		function syncInput() {
-			// the cursor light listens on the window, so it also works for a background layer
-			window[s.light.mode === 'cursor' ? 'addEventListener' : 'removeEventListener']('pointermove', onPointer);
+		function start() {
+			if (!raf && playing && visible) {
+				last = 0;
+				raf = requestAnimationFrame(tick);
+			}
 		}
 
 		function set(patch) {
-			const heavy =
-				HEAVY_KEYS.some((key) => key in patch) ||
-				!!(patch.mods && HEAVY_MODS.some((key) => key in patch.mods)) ||
-				!!(patch.render && 'quality' in patch.render) ||
-				!!(patch.color && 'mode' in patch.color);
-			const needSize = !!(patch.render && 'quality' in patch.render);
-			const needLut = !!(patch.color && 'stops' in patch.color) || !!(patch.render && 'bg' in patch.render);
+			if (!patch) return;
+			const prevQuality = s.render.quality;
+			const prevColorMode = s.color.mode;
+			const prevStops = JSON.stringify(s.color.stops);
+			let heavy = false;
+			let lutDirty = false;
+
+			for (let i = 0; i < HEAVY_KEYS.length; i++) {
+				if (HEAVY_KEYS[i] in patch) heavy = true;
+			}
+			if (patch.mods) {
+				for (let i = 0; i < HEAVY_MODS.length; i++) {
+					if (HEAVY_MODS[i] in patch.mods) heavy = true;
+				}
+			}
+			if (patch.render) {
+				for (let i = 0; i < LUT_KEYS.length; i++) {
+					if (LUT_KEYS[i] in patch.render) lutDirty = true;
+				}
+			}
+
 			merge(s, patch);
-			if (needSize) applySize();
-			if (needLut) buildLut();
-			if (patch.light && 'mode' in patch.light) syncInput();
-			if (heavy) build();
-			refresh();
+			if (s.render.quality !== prevQuality) resize();
+			if (lutDirty || JSON.stringify(s.color.stops) !== prevStops) buildLut();
+			if (heavy) buildTargets(false);
+			else if (s.color.mode !== prevColorMode) rebuildColors();
+
+			if (!playing) renderScene(0, ctx, rw, rh, false);
 		}
 
-		const resizeObserver = new ResizeObserver(() => {
-			applySize();
-			refresh();
-		});
-		const intersectionObserver = new IntersectionObserver((entries) => {
-			visible = entries[entries.length - 1].isIntersecting;
-			if (visible) wake();
-			else sleep();
-		});
+		function toSvg() {
+			const w = Math.max(320, Math.round(host.clientWidth || rw || 800));
+			const h = Math.max(320, Math.round(host.clientHeight || rh || 800));
+			svgCollector = [];
+			renderScene(0, ctx, w, h, true);
+			svgCollector.sort((a, b) => b.z - a.z);
+			const out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">'];
+			if (!s.render.transparent) out.push('<rect width="100%" height="100%" fill="' + bgCss + '"/>');
+			const isRect = s.render.style === 'crisp';
+			for (let i = 0; i < svgCollector.length; i++) {
+				const pt = svgCollector[i];
+				const v = pt.col & 255;
+				const hex = grayToHex(v);
+				const op = Math.max(0.08, Math.min(1, pt.shade)).toFixed(2);
+				if (isRect) {
+					const sz = (pt.r * 1.6).toFixed(1);
+					out.push('<rect x="' + (pt.x - pt.r * 0.8).toFixed(1) + '" y="' + (pt.y - pt.r * 0.8).toFixed(1) + '" width="' + sz + '" height="' + sz + '" fill="' + hex + '" fill-opacity="' + op + '"/>');
+				} else {
+					out.push('<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="' + pt.r.toFixed(1) + '" fill="' + hex + '" fill-opacity="' + op + '"/>');
+				}
+			}
+			out.push('</svg>');
+			svgCollector = null;
+			return out.join('\n');
+		}
 
-		applySize();
+		function snapshot(scale) {
+			const mult = Math.max(1, Math.min(4, scale || 1));
+			const baseW = Math.max(64, Math.round(host.clientWidth || rw));
+			const baseH = Math.max(64, Math.round(host.clientHeight || rh));
+			const sw = Math.min(4096, Math.round(baseW * mult));
+			const sh = Math.min(4096, Math.round(baseH * mult));
+			const prevW = rw;
+			const prevH = rh;
+			const prevBuf = buf;
+			const prevImg = image;
+			const snapCanvas = document.createElement('canvas');
+			snapCanvas.width = sw;
+			snapCanvas.height = sh;
+			const snapCtx = snapCanvas.getContext('2d');
+			rw = sw;
+			rh = sh;
+			off.width = sw;
+			off.height = sh;
+			image = octx.createImageData(sw, sh);
+			buf = new Uint32Array(image.data.buffer);
+			const savedTrail = s.render.trail;
+			s.render.trail = 0;
+			renderScene(0, snapCtx, sw, sh, false);
+			s.render.trail = savedTrail;
+			rw = prevW;
+			rh = prevH;
+			off.width = prevW;
+			off.height = prevH;
+			image = prevImg;
+			buf = prevBuf;
+			return snapCanvas.toDataURL('image/png');
+		}
+
+		function onPointerMove(e) {
+			const rect = host.getBoundingClientRect();
+			if (!rect.width || !rect.height) return;
+			cursor.gx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+			cursor.gy = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+		}
+
+		function onVisibility() {
+			visible = !document.hidden;
+			if (visible) start();
+		}
+
+		const ro = new ResizeObserver(resize);
+		ro.observe(host);
+		window.addEventListener('pointermove', onPointerMove, { passive: true });
+		document.addEventListener('visibilitychange', onVisibility);
+
 		buildLut();
-		build();
-		syncInput();
-		resizeObserver.observe(host);
-		intersectionObserver.observe(host);
-		if (reduced) refresh();
-		else wake();
+		resize();
+		buildTargets(true);
+		renderScene(0, ctx, rw, rh, false);
+		start();
 
 		return {
+			set,
+			getPreset: () => clone(s),
 			play() {
 				playing = true;
-				wake();
+				start();
 			},
 			pause() {
 				playing = false;
-				sleep();
 			},
-			set,
-			morphTo(target) {
-				set(typeof target === 'string' ? { shape: target } : target);
-			},
-			// loader mode: 0..1 reveals particles one by one
-			setProgress(value) {
-				progress = Math.max(0, Math.min(1, value));
-				refresh();
-			},
-			getPreset() {
-				return clone(s);
-			},
-			stats() {
-				return { fps, n, w: rw, h: rh, adapt };
-			},
+			resize,
+			stats: () => ({ fps, n, w: rw, h: rh }),
+			bounds: () => Object.assign({}, lastBounds),
+			toSvg,
+			snapshot,
+			canvas,
 			destroy() {
-				sleep();
-				resizeObserver.disconnect();
-				intersectionObserver.disconnect();
-				window.removeEventListener('pointermove', onPointer);
-				canvas.remove();
+				playing = false;
+				cancelAnimationFrame(raf);
+				ro.disconnect();
+				window.removeEventListener('pointermove', onPointerMove);
+				document.removeEventListener('visibilitychange', onVisibility);
 				if (ownsHost) host.remove();
+				else canvas.remove();
 			},
 		};
 	}
 
-	// <particle-fx preset='{"shape":"galaxy"}'></particle-fx>
 	function defineElement(tag) {
 		tag = tag || 'particle-fx';
 		if (customElements.get(tag)) return;
@@ -751,15 +1039,18 @@ function createParticleFX(SHAPES) {
 			tag,
 			class extends HTMLElement {
 				connectedCallback() {
-					if (!this.style.display) this.style.display = 'block';
-					this.fx = mount(this, JSON.parse(this.getAttribute('preset') || '{}'));
+					let preset = {};
+					try {
+						preset = JSON.parse(this.getAttribute('preset') || '{}');
+					} catch (e) {}
+					this._fx = mount(this, preset);
 				}
 				disconnectedCallback() {
-					if (this.fx) this.fx.destroy();
+					if (this._fx) this._fx.destroy();
 				}
 			}
 		);
 	}
 
-	return { mount, defineElement, shapes: SHAPES, defaults: DEFAULTS, merge, clone };
+	return { mount, defineElement, defaults: DEFAULTS, shapes: SHAPES, clone, merge };
 }
