@@ -173,7 +173,7 @@
 		return (
 			'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
 			'<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Particle FX</title>\n' +
-			'<style>html, body { margin: 0; height: 100%; background: ' + bg + '; }</style>\n</head>\n<body>\n' +
+			'<style>html, body { margin: 0; height: 100%; }\nhtml { background: ' + bg + '; }</style>\n</head>\n<body>\n' +
 			snippet(false) + '\n</body>\n</html>\n'
 		);
 	}
