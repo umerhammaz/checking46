@@ -2070,17 +2070,38 @@ function createParticleFX(SHAPES) {
 	function defineElement(tag) {
 		tag = tag || 'particle-fx';
 		if (customElements.get(tag)) return;
+		const MAX_SRC_BYTES = 524288;
 		customElements.define(
 			tag,
 			class extends HTMLElement {
 				connectedCallback() {
+					const src = this.getAttribute('src');
+					if (src) {
+						const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+						this._ac = ac;
+						fetch(src, ac ? { signal: ac.signal } : undefined)
+							.then((res) => (res.ok ? res.text() : '{}'))
+							.then((txt) => {
+								if (!this.isConnected || txt.length > MAX_SRC_BYTES) return;
+								let preset = {};
+								try {
+									preset = JSON.parse(txt);
+								} catch (e) {}
+								this._fx = mount(this, preset);
+							})
+							.catch(() => {});
+						return;
+					}
 					let preset = {};
+					const scriptEl = this.querySelector('script[type="application/json"]');
+					const raw = scriptEl ? scriptEl.textContent : this.getAttribute('preset');
 					try {
-						preset = JSON.parse(this.getAttribute('preset') || '{}');
+						preset = JSON.parse(raw || '{}');
 					} catch (e) {}
 					this._fx = mount(this, preset);
 				}
 				disconnectedCallback() {
+					if (this._ac) this._ac.abort();
 					if (this._fx) this._fx.destroy();
 				}
 			}

@@ -5,11 +5,11 @@
 			? createShapeImporters()
 			: {
 					encodeCloud: () => '',
-					fromText: () => '',
-					fromSvg: () => Promise.resolve(''),
-					fromImage: () => Promise.resolve(''),
-					fromMeshFile: () => Promise.resolve(''),
-					fromStrokes: () => '',
+					fromText: () => null,
+					fromSvg: () => Promise.resolve(null),
+					fromImage: () => Promise.resolve(null),
+					fromMeshFile: () => Promise.resolve(null),
+					fromStrokes: () => null,
 			  };
 	if (typeof createShapeImporters !== 'function') {
 		const impScript = document.createElement('script');
@@ -56,6 +56,12 @@
 	const DETENT_MS = 95;
 	const HISTORY_MAX = 100;
 	const SHARE_HASH_MAX = 8192;
+	const ATTR_PRESET_MAX = 1536;
+	const MAX_HASH_BYTES = 524288;
+	const EXTERNAL_PRESET_FILE = 'particle-preset.json';
+	const CLOUD_SHAPES = new Set(['mask', 'strokes', 'mesh', 'cloud']);
+	const isCloudShape = (name) => CLOUD_SHAPES.has(name);
+	const isCustomShape = (name) => name === 'formula' || name === 'sdf' || CLOUD_SHAPES.has(name);
 	const LUMA_R = 0.299;
 	const LUMA_G = 0.587;
 	const LUMA_B = 0.114;
@@ -364,6 +370,7 @@
 		sourceTab: 'Library',
 		lightSubTab: 'Rig',
 		selectedLight: 0,
+		exportMode: 'inline',
 		cloudBudget: 9000,
 		loopSec: 4,
 		drawSym: 1,
@@ -557,9 +564,78 @@
 		return out;
 	}
 
+	function bytesToB64u(bytes) {
+		let bin = '';
+		for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+		return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+	}
+
+	function b64uToBytes(str) {
+		const clean = str.replace(/-/g, '+').replace(/_/g, '/');
+		const pad = clean.length % 4 ? '='.repeat(4 - (clean.length % 4)) : '';
+		const bin = atob(clean + pad);
+		const out = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+		return out;
+	}
+
+	async function streamCollect(stream, maxBytes) {
+		const reader = stream.getReader();
+		const chunks = [];
+		let total = 0;
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				reader.cancel();
+				throw new Error('Payload exceeds safety limit');
+			}
+			chunks.push(value);
+		}
+		const out = new Uint8Array(total);
+		let off = 0;
+		for (let i = 0; i < chunks.length; i++) {
+			out.set(chunks[i], off);
+			off += chunks[i].byteLength;
+		}
+		return out;
+	}
+
+	async function encodeShareHash(presetObj) {
+		const json = JSON.stringify(presetObj);
+		const plain = encodeURIComponent(json);
+		if (typeof CompressionStream === 'function') {
+			try {
+				const cs = new CompressionStream('deflate-raw');
+				const writer = cs.writable.getWriter();
+				writer.write(new TextEncoder().encode(json));
+				writer.close();
+				const compressed = await streamCollect(cs.readable, MAX_HASH_BYTES);
+				const zipped = 'z1:' + bytesToB64u(compressed);
+				if (zipped.length < plain.length) return zipped;
+			} catch (e) {}
+		}
+		return plain;
+	}
+
+	async function decodeCompressedHash(rawHash) {
+		if (typeof DecompressionStream !== 'function') return null;
+		const body = rawHash.slice(3);
+		if (!body || body.length > MAX_HASH_BYTES) return null;
+		const ds = new DecompressionStream('deflate-raw');
+		const writer = ds.writable.getWriter();
+		writer.write(b64uToBytes(body));
+		writer.close();
+		const bytes = await streamCollect(ds.readable, MAX_HASH_BYTES);
+		return sanitizePreset(JSON.parse(new TextDecoder().decode(bytes)));
+	}
+
 	function initialPreset() {
+		const raw = location.hash.slice(1);
+		if (!raw || raw.startsWith('z1:')) return fromGallery(GALLERY['Black hole']);
 		try {
-			return sanitizePreset(JSON.parse(decodeURIComponent(location.hash.slice(1))));
+			return sanitizePreset(JSON.parse(decodeURIComponent(raw)));
 		} catch (e) {
 			return fromGallery(GALLERY['Black hole']);
 		}
@@ -665,7 +741,7 @@
 			};
 		}
 		if (kind === 'flat') {
-			if (forcePose || p.shape !== 'cloud' || Math.abs(p.motion.swirl) > 0.01) {
+			if (forcePose || !isCloudShape(p.shape) || Math.abs(p.motion.swirl) > 0.01) {
 				fx.resetYaw();
 				patch.motion = { swirl: 0, wave: 0, pulse: 0, yaw: 0, tilt: 0, spin: 0.12 };
 				patch.render = { trail: 0.12 };
@@ -685,7 +761,7 @@
 		}
 		fx.set(patch);
 		const cur = fx.getPreset().shape;
-		if (cur !== 'formula' && cur !== 'sdf' && cur !== 'cloud') lastLibShape = cur;
+		if (!isCustomShape(cur)) lastLibShape = cur;
 		syncUI();
 		renderOverlay();
 		recordHistory(!!immediateHist);
@@ -1000,18 +1076,18 @@
 
 	function bakeStrokes() {
 		if (!strokes.length) {
-			if (fx.getPreset().shape === 'cloud') updateScene({ cloud: '' }, true);
+			if (isCloudShape(fx.getPreset().shape)) updateScene({ cloud: '' }, true);
 			return;
 		}
-		const cloud = IMPORTERS.fromStrokes(strokes, {
+		const built = IMPORTERS.fromStrokes(strokes, {
 			count: studio.cloudBudget,
 			symmetry: studio.drawSym,
 			lathe: studio.drawLathe,
 			thickness: studio.drawThick,
 		});
-		if (!cloud) return;
-		updateScene({ shape: 'cloud', cloud }, true);
-		note('Sculpt baked · ' + sizeOf(cloud));
+		if (!built) return;
+		updateScene(built, true);
+		note('Sculpt encoded · ' + sizeOf(built.cloud));
 	}
 
 	frame.addEventListener('pointerdown', (e) => {
@@ -1238,16 +1314,16 @@
 		} else if (name.endsWith('.svg')) {
 			const markup = await file.text();
 			studio.svgOpts.markup = markup;
-			const cloud = await IMPORTERS.fromSvg(markup, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
-			if (cloud) {
-				updateScene(FX.merge(prepareStage('flat', true), { shape: 'cloud', cloud }), true);
-				note('Imported SVG · ' + sizeOf(cloud));
+			const built = await IMPORTERS.fromSvg(markup, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
+			if (built) {
+				updateScene(FX.merge(prepareStage('flat', true), built), true);
+				note('Imported SVG · ' + sizeOf(built.cloud));
 			} else note('Could not parse SVG');
 		} else if (name.endsWith('.obj') || name.endsWith('.stl')) {
-			const cloud = await IMPORTERS.fromMeshFile(file, { count: studio.cloudBudget });
-			if (cloud) {
-				updateScene(FX.merge(prepareStage('3d'), { shape: 'cloud', cloud }), true);
-				note('Imported 3D mesh · ' + sizeOf(cloud));
+			const built = await IMPORTERS.fromMeshFile(file, { count: studio.cloudBudget });
+			if (built) {
+				updateScene(FX.merge(prepareStage('3d'), built), true);
+				note('Imported 3D ' + built.shape + ' · ' + sizeOf(built.cloud));
 			} else note('Empty 3D mesh');
 		} else if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
 			studio.imgOpts.file = file;
@@ -1259,16 +1335,16 @@
 
 	async function resampleImage(fresh) {
 		if (!studio.imgOpts.file) return;
-		const cloud = await IMPORTERS.fromImage(studio.imgOpts.file, {
+		const built = await IMPORTERS.fromImage(studio.imgOpts.file, {
 			count: studio.cloudBudget,
 			mode: studio.imgOpts.mode,
 			depth: studio.imgOpts.depth,
 			threshold: studio.imgOpts.threshold,
 			invert: studio.imgOpts.invert,
 		});
-		if (cloud) {
-			updateScene(FX.merge(prepareStage('flat', !!fresh), { shape: 'cloud', cloud }), true);
-			note('Image sampled · ' + sizeOf(cloud));
+		if (built) {
+			updateScene(FX.merge(prepareStage('flat', !!fresh), built), true);
+			note('Image encoded · ' + sizeOf(built.cloud));
 		} else note('No bright pixels above threshold');
 	}
 
@@ -1484,7 +1560,7 @@
 		const preset = fx.getPreset();
 		if (preset.shape !== 'formula') delete preset.formula;
 		if (preset.shape !== 'sdf') delete preset.sdf;
-		if (preset.shape !== 'cloud') delete preset.cloud;
+		if (!isCloudShape(preset.shape)) delete preset.cloud;
 		if (!preset.light.on) delete preset.light;
 		else {
 			if (!preset.light.expr) delete preset.light.expr;
@@ -1537,7 +1613,7 @@
 		if (!component) src = src.replace(/\n\tfunction defineElement\(tag\) \{[\s\S]*?\n\t\}\n/, '\n');
 		if (shape !== 'formula') src = src.replace(/\n\t\tformula: [^\n]*/, '');
 		if (shape !== 'sdf') src = src.replace(/\n\t\tsdf: [^\n]*/, '');
-		if (shape !== 'cloud') src = src.replace(/\n\t\tcloud: [^\n]*/, '');
+		if (!isCloudShape(shape)) src = src.replace(/\n\t\tcloud: [^\n]*/, '');
 		return src.replace(/\n\treturn \{ mount[^\n]*\};/, '\n\treturn { mount' + (component ? ', defineElement' : '') + ' };');
 	}
 
@@ -1557,13 +1633,31 @@
 
 	function snippet(component) {
 		const exp = exportPreset();
-		const json = escapeJsonForScript(exp);
 		const code = bundle(component, exp);
+		if (studio.exportMode === 'external') {
+			if (!component) {
+				return (
+					'<script>\n' + code +
+					'\nfetch("./' + EXTERNAL_PRESET_FILE + '").then((r) => r.json()).then((p) => ParticleFX.mount(null, p));\n</script>'
+				);
+			}
+			return (
+				'<script>\n' + code + '\nParticleFX.defineElement();\n</script>\n' +
+				'<particle-fx src="./' + EXTERNAL_PRESET_FILE + '" style="display:block;width:100%;height:100vh"></particle-fx>'
+			);
+		}
+		const json = escapeJsonForScript(exp);
 		if (!component) return '<script>\n' + code + '\nconst fx = ParticleFX.mount(null, ' + json + ');\n</script>';
-		const attr = json.replace(/'/g, '&#39;');
+		if (json.length <= ATTR_PRESET_MAX) {
+			const attr = json.replace(/'/g, '&#39;');
+			return (
+				'<script>\n' + code + '\nParticleFX.defineElement();\n</script>\n' +
+				"<particle-fx preset='" + attr + "' style=\"display:block;width:100%;height:100vh\"></particle-fx>"
+			);
+		}
 		return (
 			'<script>\n' + code + '\nParticleFX.defineElement();\n</script>\n' +
-			"<particle-fx preset='" + attr + "' style=\"display:block;width:100%;height:100vh\"></particle-fx>"
+			'<particle-fx style="display:block;width:100%;height:100vh">\n<script type="application/json">\n' + json + '\n</script>\n</particle-fx>'
 		);
 	}
 
@@ -1649,7 +1743,7 @@
 	}
 
 	function randomize() {
-		const shapeList = Object.keys(FX.shapes).filter((k) => k !== 'formula' && k !== 'sdf' && k !== 'cloud');
+		const shapeList = Object.keys(FX.shapes).filter((k) => !isCustomShape(k));
 		const palette = Math.random() < 0.45 ? randomMonochrome() : pick(Object.values(PALETTES));
 		updateScene({
 			shape: pick(shapeList),
@@ -1791,7 +1885,7 @@
 		const cur = fx.getPreset().shape;
 		if (name === 'Formula' && cur !== 'formula') updateScene(FX.merge(prepareStage('3d'), { shape: 'formula' }), true);
 		else if (name === 'SDF' && cur !== 'sdf') updateScene(FX.merge(prepareStage('3d'), { shape: 'sdf' }), true);
-		else if (name === 'Library' && (cur === 'formula' || cur === 'sdf' || cur === 'cloud')) updateScene({ shape: lastLibShape }, true);
+		else if (name === 'Library' && isCustomShape(cur)) updateScene({ shape: lastLibShape }, true);
 	}
 
 	const modalBackdrop = el('div', {
@@ -2066,7 +2160,11 @@
 		wireLocalRange(budgetSlider, budgetOut, 9000, (v) => String(Math.round(v)), (v) => (studio.cloudBudget = Math.round(v)));
 		const cloudStatus = el('div', { className: 'status-line' });
 		syncers.push((p) => {
-			cloudStatus.textContent = p.cloud ? 'Baked cloud: ' + Math.floor(p.cloud.length / 6) + ' pts · ' + sizeOf(p.cloud) : 'No custom cloud baked yet';
+			const err = isCloudShape(p.shape) && FX.shapes[p.shape] ? FX.shapes[p.shape].error : '';
+			cloudStatus.classList.toggle('err', !!err);
+			if (err) cloudStatus.textContent = err;
+			else if (p.cloud && isCloudShape(p.shape)) cloudStatus.textContent = 'Compact ' + p.shape + ' · ' + sizeOf(p.cloud);
+			else cloudStatus.textContent = 'No custom shape encoded yet';
 		});
 
 		const libPane = el('div', {}, [
@@ -2086,10 +2184,10 @@
 			const raw = svgArea.value.trim() || studio.svgOpts.markup;
 			if (!raw) return false;
 			studio.svgOpts.markup = raw;
-			const cloud = await IMPORTERS.fromSvg(raw, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
-			if (cloud) {
-				updateScene(FX.merge(prepareStage('flat', !!fresh), { shape: 'cloud', cloud }), true);
-				note('SVG built · ' + sizeOf(cloud));
+			const built = await IMPORTERS.fromSvg(raw, { count: studio.cloudBudget, mode: studio.svgOpts.mode, depth: studio.svgOpts.depth });
+			if (built) {
+				updateScene(FX.merge(prepareStage('flat', !!fresh), built), true);
+				note('SVG built · ' + sizeOf(built.cloud));
 				return true;
 			}
 			note('Invalid SVG markup');
@@ -2143,10 +2241,10 @@
 			textTrackOut.textContent = studio.textOpts.tracking.toFixed(2);
 			textCurveOut.textContent = studio.textOpts.curve.toFixed(2);
 			const run = () => {
-				const cloud = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
-				if (cloud) {
-					updateScene(FX.merge(prepareStage('flat', false), { shape: 'cloud', cloud }), !!immediate);
-					if (immediate) note('Typography built · ' + sizeOf(cloud));
+				const built = IMPORTERS.fromText(studio.textOpts.text, Object.assign({ count: studio.cloudBudget }, studio.textOpts));
+				if (built) {
+					updateScene(FX.merge(prepareStage('flat', false), built), !!immediate);
+					if (immediate) note('Typography built · ' + sizeOf(built.cloud));
 				}
 			};
 			clearTimeout(textTimer);
@@ -2311,7 +2409,7 @@
 				drawPane,
 				formulaPane,
 				sdfPane,
-				el('label', { className: 'row' }, [el('span', { textContent: 'Bake Budget' }), budgetSlider, budgetOut]),
+				el('label', { className: 'row' }, [el('span', { textContent: 'Cloud Points' }), budgetSlider, budgetOut]),
 				cloudStatus,
 			]),
 			sec('Deformer Stack', [
@@ -3023,24 +3121,50 @@
 					btn('WebM Loop', recordWebm),
 				]),
 			]),
-			sec('Self-Contained Code Exports', [
-				el('p', { className: 'hint', textContent: 'Zero dependencies. Studio guides, snap, and aspect frame are never exported.' }),
-				el('div', { className: 'btns' }, [
-					btn('Copy <script>', () => copyText(snippet(false), 'Copied <script>')),
-					btn('Copy <particle-fx>', () => copyText(snippet(true), 'Copied <particle-fx>')),
-					btn('Download .HTML', () => downloadText('particle-fx.html', pageHtml(), 'text/html')),
-					btn('Copy Share Link', () => {
-						const encoded = encodeURIComponent(JSON.stringify(exportPreset()));
-						if (encoded.length > SHARE_HASH_MAX) {
-							note('Preset too large for URL · use Download .HTML or JSON');
-							return;
-						}
-						copyText(location.href.split('#')[0] + '#' + encoded, 'Copied Share Link');
-					}),
-					btn('Copy Preset JSON', () => copyText(JSON.stringify(exportPreset()))),
-					btn('Import JSON', importJson),
-				]),
-			]),
+			(() => {
+				const inlineBtn = btn('Inline', () => {
+					studio.exportMode = 'inline';
+					syncStudioUI();
+				});
+				const extBtn = btn('External File', () => {
+					studio.exportMode = 'external';
+					syncStudioUI();
+				});
+				const exportStat = el('div', { className: 'status-line' });
+				const refreshExportStat = () => {
+					inlineBtn.classList.toggle('active', studio.exportMode === 'inline');
+					extBtn.classList.toggle('active', studio.exportMode === 'external');
+					const exp = exportPreset();
+					const presetKb = sizeOf(JSON.stringify(exp));
+					exportStat.textContent =
+						studio.exportMode === 'external'
+							? 'Zero inline data · pair with ' + EXTERNAL_PRESET_FILE + ' (' + presetKb + ')'
+							: 'Preset data: ' + presetKb + ' · shape: ' + (exp.shape || FX.defaults.shape);
+				};
+				syncers.push(refreshExportStat);
+				studioSyncers.push(refreshExportStat);
+				return sec('Self-Contained Code Exports', [
+					el('p', { className: 'hint', textContent: 'Zero dependencies. Studio guides, snap, and aspect frame are never exported.' }),
+					el('div', { className: 'btns' }, [inlineBtn, extBtn]),
+					exportStat,
+					el('div', { className: 'btns' }, [
+						btn('Copy <script>', () => copyText(snippet(false), 'Copied <script>')),
+						btn('Copy <particle-fx>', () => copyText(snippet(true), 'Copied <particle-fx>')),
+						btn('Download .HTML', () => downloadText('particle-fx.html', pageHtml(), 'text/html')),
+						btn('Download .JSON', () => downloadText(EXTERNAL_PRESET_FILE, JSON.stringify(exportPreset()), 'application/json')),
+						btn('Copy Share Link', async () => {
+							const encoded = await encodeShareHash(exportPreset());
+							if (encoded.length > SHARE_HASH_MAX) {
+								note('Preset too large for URL · use Download .HTML or JSON');
+								return;
+							}
+							copyText(location.href.split('#')[0] + '#' + encoded, 'Copied Share Link');
+						}),
+						btn('Copy Preset JSON', () => copyText(JSON.stringify(exportPreset()))),
+						btn('Import JSON', importJson),
+					]),
+				]);
+			})(),
 			sec(
 				'Local Project Library',
 				[projList],
@@ -3101,4 +3225,11 @@
 	syncUI();
 	syncStudioUI();
 	recordHistory(true);
+	if (location.hash.startsWith('#z1:')) {
+		decodeCompressedHash(location.hash.slice(1))
+			.then((preset) => {
+				if (preset) applyPreset(preset);
+			})
+			.catch(() => note('Invalid compressed share link'));
+	}
 })();

@@ -32,9 +32,23 @@ function createShapes() {
 	const SDF_RETRIES = 3;
 	const SDF_EPS = 0.004;
 	const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+	const B64U = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 	const CLOUD_MAX = 4095;
 	const CLOUD_SPAN = 3;
 	const CLOUD_HALF = 1.5;
+	const CLOUD_Q = 1023;
+	const MASK_TARGET_RADIUS = 1.12;
+	const MAX_BIN_CHARS = 350000;
+	const MAX_VARINT_BYTES = 5;
+	const MAX_MASK_DIM = 320;
+	const MAX_STROKE_COUNT = 512;
+	const MAX_STROKE_PTS = 8192;
+	const MAX_MESH_VERTS = 4096;
+	const MAX_MESH_TRIS = 4096;
+	const MAX_CLOUD_PTS = 30000;
+	const RLE5_ZERO_BASE = 0x80;
+	const RLE5_REP_BASE = 0x20;
+	const RLE5_LEVELS = 31;
 	const MATH_NAMES = ['sin', 'cos', 'tan', 'abs', 'sqrt', 'pow', 'exp', 'log', 'atan2', 'min', 'max', 'floor', 'hypot', 'sign', 'clamp', 'mix', 'fract', 'mod', 'smoothstep', 'hash', 'noise3', 'PI', 'TAU'];
 	const MATH_PRELUDE =
 		'const { sin, cos, tan, abs, sqrt, pow, exp, log, atan2, min, max, floor, hypot, sign, PI } = Math;' +
@@ -62,8 +76,12 @@ function createShapes() {
 	const walk = { x: 0, y: 0, z: 0 };
 	// formula and sdf shapes: compiled once per rebuild
 	const compiled = { fns: [], sdfFn: null, formulaErr: '', sdfErr: '' };
-	// decoded 12-bit point-cloud cache
-	const cloudCache = { raw: '', count: 0, pts: null, lut: null };
+	// decoded custom-shape caches
+	const b64uState = { lut: null };
+	const cloudCache = { raw: '', count: 0, pts: null, lut: null, dither: null, err: '' };
+	const maskCache = { raw: '', kind: 0, w: 0, h: 0, depth: 0, curve: 0, x: null, y: null, l: null, cdf: null, total: 0, count: 0, err: '' };
+	const strokeCache = { raw: '', segs: null, cdf: null, total: 0, sym: 1, lathe: false, thick: 0.05, err: '' };
+	const meshCache = { raw: '', verts: null, tris: null, cdf: null, total: 0, count: 0, err: '' };
 
 	// user formulas reach new Function only after the character and name checks pass
 	function compileExpr(expr, args, allowed) {
@@ -82,14 +100,409 @@ function createShapes() {
 		}
 	}
 
+	function decodeB64u(str, offset) {
+		if (!b64uState.lut) {
+			const lut = new Int8Array(128).fill(-1);
+			for (let k = 0; k < B64U.length; k++) lut[B64U.charCodeAt(k)] = k;
+			lut[43] = 62;
+			lut[47] = 63;
+			b64uState.lut = lut;
+		}
+		const lut = b64uState.lut;
+		const end = Math.min(str.length, offset + MAX_BIN_CHARS);
+		const len = Math.max(0, end - offset);
+		const bytes = new Uint8Array((len * 3) >> 2);
+		const at = (k) => {
+			const c = str.charCodeAt(k);
+			return c < 128 ? lut[c] : -1;
+		};
+		let o = 0;
+		for (let i = offset; i + 1 < end; i += 4) {
+			const c0 = at(i);
+			const c1 = at(i + 1);
+			if (c0 < 0 || c1 < 0) break;
+			bytes[o++] = (c0 << 2) | (c1 >> 4);
+			if (i + 2 < end) {
+				const c2 = at(i + 2);
+				if (c2 < 0) break;
+				bytes[o++] = ((c1 & 15) << 4) | (c2 >> 2);
+				if (i + 3 < end) {
+					const c3 = at(i + 3);
+					if (c3 < 0) break;
+					bytes[o++] = ((c2 & 3) << 6) | c3;
+				}
+			}
+		}
+		return bytes.subarray(0, o);
+	}
+
+	function fnv16(bytes, start) {
+		let h = 0x811c9dc5;
+		for (let i = start; i < bytes.length; i++) {
+			h = Math.imul(h ^ bytes[i], 0x01000193);
+		}
+		return ((h >>> 16) ^ h) & 0xffff;
+	}
+
+	function readVarint(bytes, st) {
+		let val = 0;
+		let shift = 0;
+		for (let step = 0; step < MAX_VARINT_BYTES; step++) {
+			if (st.pos >= bytes.length) return -1;
+			const b = bytes[st.pos++];
+			val = (val | ((b & 0x7f) << shift)) >>> 0;
+			if ((b & 0x80) === 0) return val;
+			shift += 7;
+		}
+		return -1;
+	}
+
+	function zzDec(u) {
+		return (u >>> 1) ^ -(u & 1);
+	}
+
+	function compact3(v) {
+		v &= 0x09249249;
+		v = (v | (v >>> 2)) & 0x030c30c3;
+		v = (v | (v >>> 4)) & 0x0300f00f;
+		v = (v | (v >>> 8)) & 0x030000ff;
+		return (v | (v >>> 16)) & 0x000003ff;
+	}
+
+	function openPayload(raw, prefix) {
+		const str = String(raw || '');
+		if (!str.startsWith(prefix)) return null;
+		const bytes = decodeB64u(str, prefix.length);
+		if (bytes.length < 3) return null;
+		const expected = bytes[0] | (bytes[1] << 8);
+		const corrupt = fnv16(bytes, 2) !== expected;
+		return { bytes, st: { pos: 2 }, corrupt };
+	}
+
+	function clampBound(v) {
+		return v < -CLOUD_HALF ? -CLOUD_HALF : v > CLOUD_HALF ? CLOUD_HALF : v;
+	}
+
+	function readBbox(bytes, st) {
+		const box = new Float32Array(6);
+		for (let k = 0; k < 6; k++) {
+			const raw = readVarint(bytes, st);
+			if (raw < 0) return null;
+			box[k] = clampBound(zzDec(raw) / 1000);
+		}
+		for (let axis = 0; axis < 6; axis += 2) {
+			if (box[axis + 1] < box[axis]) box[axis + 1] = box[axis];
+		}
+		return box;
+	}
+
+	function decodeMask(raw) {
+		const str = String(raw || '');
+		if (str === maskCache.raw && maskCache.x) return maskCache;
+		maskCache.raw = str;
+		maskCache.count = 0;
+		maskCache.total = 0;
+		maskCache.err = '';
+		const pack = openPayload(str, 'm1:');
+		if (!pack) {
+			maskCache.x = new Uint16Array(0);
+			maskCache.y = new Uint16Array(0);
+			return maskCache;
+		}
+		if (pack.corrupt) maskCache.err = 'Corrupted mask payload (partial recovery)';
+		const { bytes, st } = pack;
+		const flags = bytes[st.pos++];
+		const kind = flags & 3;
+		const w = readVarint(bytes, st);
+		const h = readVarint(bytes, st);
+		const depthRaw = readVarint(bytes, st);
+		const curveRaw = readVarint(bytes, st);
+		if (w < 1 || h < 1 || w > MAX_MASK_DIM || h > MAX_MASK_DIM || depthRaw < 0 || curveRaw < 0) {
+			maskCache.x = new Uint16Array(0);
+			maskCache.y = new Uint16Array(0);
+			maskCache.err = 'Invalid mask header';
+			return maskCache;
+		}
+		const totalPx = w * h;
+		const xs = [];
+		const ys = [];
+		const ls = kind === 0 ? null : [];
+		if (kind === 0) {
+			let bit = (flags >> 2) & 1;
+			let idx = 0;
+			while (idx < totalPx && st.pos < bytes.length) {
+				const run = readVarint(bytes, st);
+				if (run < 0) break;
+				const end = Math.min(totalPx, idx + run);
+				if (bit) {
+					for (let k = idx; k < end; k++) {
+						xs.push(k % w);
+						ys.push((k / w) | 0);
+					}
+				}
+				idx = end;
+				bit ^= 1;
+			}
+		} else {
+			let last = 1;
+			let idx = 0;
+			while (idx < totalPx && st.pos < bytes.length) {
+				const b = bytes[st.pos++];
+				if (b >= RLE5_ZERO_BASE) {
+					idx = Math.min(totalPx, idx + (b - RLE5_ZERO_BASE) + 1);
+				} else if (b >= RLE5_REP_BASE) {
+					const end = Math.min(totalPx, idx + (b - RLE5_REP_BASE) + 2);
+					for (let k = idx; k < end; k++) {
+						xs.push(k % w);
+						ys.push((k / w) | 0);
+						ls.push(last / RLE5_LEVELS);
+					}
+					idx = end;
+				} else if (b > 0) {
+					last = b > RLE5_LEVELS ? RLE5_LEVELS : b;
+					xs.push(idx % w);
+					ys.push((idx / w) | 0);
+					ls.push(last / RLE5_LEVELS);
+					idx++;
+				}
+			}
+		}
+		const count = xs.length;
+		maskCache.kind = kind;
+		maskCache.w = w;
+		maskCache.h = h;
+		maskCache.depth = Math.max(0, Math.min(2, zzDec(depthRaw) / 1000));
+		maskCache.curve = Math.max(-2, Math.min(2, zzDec(curveRaw) / 1000));
+		maskCache.x = new Uint16Array(xs);
+		maskCache.y = new Uint16Array(ys);
+		maskCache.l = ls ? new Float32Array(ls) : null;
+		maskCache.count = count;
+		if (kind === 1 && count > 0) {
+			const cdf = new Float32Array(count);
+			let sum = 0;
+			for (let i = 0; i < count; i++) {
+				const lv = maskCache.l[i];
+				sum += lv * lv;
+				cdf[i] = sum;
+			}
+			maskCache.cdf = cdf;
+			maskCache.total = sum;
+		} else {
+			maskCache.cdf = null;
+			maskCache.total = 0;
+		}
+		return maskCache;
+	}
+
+	function decodeStrokes(raw) {
+		const str = String(raw || '');
+		if (str === strokeCache.raw && strokeCache.segs) return strokeCache;
+		strokeCache.raw = str;
+		strokeCache.total = 0;
+		strokeCache.err = '';
+		const pack = openPayload(str, 's1:');
+		if (!pack) {
+			strokeCache.segs = new Float32Array(0);
+			strokeCache.cdf = new Float32Array(0);
+			return strokeCache;
+		}
+		if (pack.corrupt) strokeCache.err = 'Corrupted strokes payload (partial recovery)';
+		const { bytes, st } = pack;
+		const flags = bytes[st.pos++];
+		const lathe = !!(flags & 1);
+		const sym = Math.max(1, Math.min(16, flags >> 1));
+		const thickRaw = readVarint(bytes, st);
+		const strokeCount = readVarint(bytes, st);
+		if (thickRaw < 0 || strokeCount < 0) {
+			strokeCache.segs = new Float32Array(0);
+			strokeCache.cdf = new Float32Array(0);
+			strokeCache.err = 'Invalid strokes header';
+			return strokeCache;
+		}
+		const sLimit = Math.min(MAX_STROKE_COUNT, strokeCount);
+		const segList = [];
+		const lens = [];
+		let totalPts = 0;
+		for (let sIdx = 0; sIdx < sLimit && totalPts < MAX_STROKE_PTS; sIdx++) {
+			const ptCount = readVarint(bytes, st);
+			if (ptCount < 0) break;
+			const pLimit = Math.min(MAX_STROKE_PTS - totalPts, ptCount);
+			let px = 0;
+			let py = 0;
+			for (let p = 0; p < pLimit; p++) {
+				const dxRaw = readVarint(bytes, st);
+				const dyRaw = readVarint(bytes, st);
+				if (dxRaw < 0 || dyRaw < 0) {
+					totalPts = MAX_STROKE_PTS;
+					break;
+				}
+				const nx = p === 0 ? zzDec(dxRaw) : px + zzDec(dxRaw);
+				const ny = p === 0 ? zzDec(dyRaw) : py + zzDec(dyRaw);
+				if (p > 0) {
+					const ax = px / 1000;
+					const ay = py / 1000;
+					const bx = nx / 1000;
+					const by = ny / 1000;
+					const len = Math.hypot(bx - ax, by - ay);
+					if (len > 1e-4) {
+						segList.push(ax, ay, bx, by);
+						lens.push(len);
+					}
+				}
+				px = nx;
+				py = ny;
+				totalPts++;
+			}
+		}
+		const cdf = new Float32Array(lens.length);
+		let total = 0;
+		for (let i = 0; i < lens.length; i++) {
+			total += lens[i];
+			cdf[i] = total;
+		}
+		strokeCache.segs = new Float32Array(segList);
+		strokeCache.cdf = cdf;
+		strokeCache.total = total;
+		strokeCache.sym = sym;
+		strokeCache.lathe = lathe;
+		strokeCache.thick = Math.max(0.005, Math.min(0.5, thickRaw / 1000));
+		return strokeCache;
+	}
+
+	function decodeMesh(raw) {
+		const str = String(raw || '');
+		if (str === meshCache.raw && meshCache.verts) return meshCache;
+		meshCache.raw = str;
+		meshCache.count = 0;
+		meshCache.total = 0;
+		meshCache.err = '';
+		const pack = openPayload(str, 'g1:');
+		if (!pack) {
+			meshCache.verts = new Float32Array(0);
+			meshCache.tris = new Uint16Array(0);
+			meshCache.cdf = new Float64Array(0);
+			return meshCache;
+		}
+		if (pack.corrupt) meshCache.err = 'Corrupted mesh payload (partial recovery)';
+		const { bytes, st } = pack;
+		const box = readBbox(bytes, st);
+		const vCountRaw = readVarint(bytes, st);
+		const tCountRaw = readVarint(bytes, st);
+		if (!box || vCountRaw < 3 || tCountRaw < 1) {
+			meshCache.verts = new Float32Array(0);
+			meshCache.tris = new Uint16Array(0);
+			meshCache.cdf = new Float64Array(0);
+			meshCache.err = 'Invalid mesh header';
+			return meshCache;
+		}
+		const vLimit = Math.min(MAX_MESH_VERTS, vCountRaw);
+		const tLimit = Math.min(MAX_MESH_TRIS, tCountRaw);
+		const spanX = box[1] - box[0];
+		const spanY = box[3] - box[2];
+		const spanZ = box[5] - box[4];
+		const verts = new Float32Array(vLimit * 3);
+		let morton = 0;
+		let vValid = 0;
+		for (let i = 0; i < vLimit; i++) {
+			const delta = readVarint(bytes, st);
+			if (delta < 0) break;
+			morton = (morton + delta) & 0x3fffffff;
+			verts[i * 3] = box[0] + (compact3(morton) / CLOUD_Q) * spanX;
+			verts[i * 3 + 1] = box[2] + (compact3(morton >>> 1) / CLOUD_Q) * spanY;
+			verts[i * 3 + 2] = box[4] + (compact3(morton >>> 2) / CLOUD_Q) * spanZ;
+			vValid++;
+		}
+		const tris = new Uint16Array(tLimit * 3);
+		const cdf = new Float64Array(tLimit);
+		let prevA = 0;
+		let tValid = 0;
+		let total = 0;
+		for (let t = 0; t < tLimit; t++) {
+			const da = readVarint(bytes, st);
+			const db = readVarint(bytes, st);
+			const dc = readVarint(bytes, st);
+			if (da < 0 || db < 0 || dc < 0) break;
+			const a = prevA + zzDec(da);
+			const b = a + zzDec(db);
+			const c = b + zzDec(dc);
+			prevA = a;
+			if (a < 0 || b < 0 || c < 0 || a >= vValid || b >= vValid || c >= vValid) continue;
+			const ao = a * 3;
+			const bo = b * 3;
+			const co = c * 3;
+			const abx = verts[bo] - verts[ao];
+			const aby = verts[bo + 1] - verts[ao + 1];
+			const abz = verts[bo + 2] - verts[ao + 2];
+			const acx = verts[co] - verts[ao];
+			const acy = verts[co + 1] - verts[ao + 1];
+			const acz = verts[co + 2] - verts[ao + 2];
+			const area = 0.5 * Math.hypot(aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx);
+			if (!isFinite(area) || area <= 1e-9) continue;
+			tris[tValid * 3] = a;
+			tris[tValid * 3 + 1] = b;
+			tris[tValid * 3 + 2] = c;
+			total += area;
+			cdf[tValid] = total;
+			tValid++;
+		}
+		meshCache.verts = verts;
+		meshCache.tris = tris;
+		meshCache.cdf = cdf;
+		meshCache.count = tValid;
+		meshCache.total = total;
+		return meshCache;
+	}
+
 	function decodeCloud(raw) {
 		const str = String(raw || '');
 		if (str === cloudCache.raw && cloudCache.pts) return cloudCache;
+		cloudCache.raw = str;
+		cloudCache.err = '';
+		cloudCache.dither = null;
+		if (str.startsWith('p1:')) {
+			const pack = openPayload(str, 'p1:');
+			if (!pack) {
+				cloudCache.count = 0;
+				cloudCache.pts = new Float32Array(0);
+				return cloudCache;
+			}
+			if (pack.corrupt) cloudCache.err = 'Corrupted cloud payload (partial recovery)';
+			const { bytes, st } = pack;
+			const flags = bytes[st.pos++];
+			const box = readBbox(bytes, st);
+			const countRaw = readVarint(bytes, st);
+			if (!box || countRaw < 0) {
+				cloudCache.count = 0;
+				cloudCache.pts = new Float32Array(0);
+				cloudCache.err = 'Invalid cloud header';
+				return cloudCache;
+			}
+			const limit = Math.min(MAX_CLOUD_PTS, countRaw);
+			const spanX = box[1] - box[0];
+			const spanY = box[3] - box[2];
+			const spanZ = box[5] - box[4];
+			const pts = new Float32Array(limit * 3);
+			let morton = 0;
+			let valid = 0;
+			for (let i = 0; i < limit; i++) {
+				const delta = readVarint(bytes, st);
+				if (delta < 0) break;
+				morton = (morton + delta) & 0x3fffffff;
+				pts[valid * 3] = box[0] + (compact3(morton) / CLOUD_Q) * spanX;
+				pts[valid * 3 + 1] = box[2] + (compact3(morton >>> 1) / CLOUD_Q) * spanY;
+				pts[valid * 3 + 2] = box[4] + (compact3(morton >>> 2) / CLOUD_Q) * spanZ;
+				valid++;
+			}
+			cloudCache.count = valid;
+			cloudCache.pts = pts;
+			if (flags & 1) cloudCache.dither = [spanX / CLOUD_Q, spanY / CLOUD_Q, spanZ / CLOUD_Q];
+			return cloudCache;
+		}
 		if (!cloudCache.lut) {
 			cloudCache.lut = new Int8Array(128).fill(-1);
 			for (let k = 0; k < B64.length; k++) cloudCache.lut[B64.charCodeAt(k)] = k;
 		}
-		const count = Math.floor(str.length / 6);
+		const count = Math.min(MAX_CLOUD_PTS, Math.floor(str.length / 6));
 		const pts = new Float32Array(count * 3);
 		const lut = cloudCache.lut;
 		const at = (k) => {
@@ -111,7 +524,6 @@ function createShapes() {
 			pts[valid * 3 + 2] = (((c0 << 6) | c1) / CLOUD_MAX) * CLOUD_SPAN - CLOUD_HALF;
 			valid++;
 		}
-		cloudCache.raw = str;
 		cloudCache.count = valid;
 		cloudCache.pts = pts;
 		return cloudCache;
@@ -559,8 +971,149 @@ function createShapes() {
 				o[2] = bz;
 			},
 		},
+		mask: {
+			group: 'Custom',
+			get error() {
+				return maskCache.err;
+			},
+			gen(i, n, rnd, p, o, s) {
+				const m = decodeMask(s.cloud);
+				if (!m.count) {
+					o[0] = o[1] = o[2] = 0;
+					return;
+				}
+				const scale = (MASK_TARGET_RADIUS * 2) / Math.max(m.w, m.h, 1);
+				let idx = 0;
+				let jx = rnd();
+				let jy = rnd();
+				if (m.kind === 1 && m.total > 0) {
+					const target = rnd() * m.total;
+					let lo = 0;
+					let hi = m.count - 1;
+					while (lo < hi) {
+						const mid = (lo + hi) >> 1;
+						if (m.cdf[mid] < target) lo = mid + 1;
+						else hi = mid;
+					}
+					idx = lo;
+				} else if (m.kind === 2) {
+					idx = Math.floor((i * m.count) / (n || 1)) % m.count;
+					jx = n > m.count ? 0.5 + (rnd() - 0.5) * 0.7 : 0.5;
+					jy = n > m.count ? 0.5 + (rnd() - 0.5) * 0.7 : 0.5;
+				} else {
+					idx = Math.floor(rnd() * m.count);
+				}
+				let px = (m.x[idx] + jx - m.w * 0.5) * scale;
+				const py = -(m.y[idx] + jy - m.h * 0.5) * scale;
+				let pz = 0;
+				if (m.kind === 0) {
+					pz = (rnd() - 0.5) * m.depth;
+					if (Math.abs(m.curve) > 0.01) {
+						const r = 1 / m.curve;
+						const ang = px * m.curve;
+						px = Math.sin(ang) * r;
+						pz += (Math.cos(ang) - 1) * r;
+					}
+				} else if (m.kind === 3) {
+					pz = (m.l[idx] - 0.3) * m.depth * 0.4;
+				} else {
+					pz = (m.l[idx] - 0.5) * m.depth;
+				}
+				o[0] = px;
+				o[1] = py;
+				o[2] = pz;
+			},
+		},
+		strokes: {
+			group: 'Custom',
+			get error() {
+				return strokeCache.err;
+			},
+			gen(i, n, rnd, p, o, s) {
+				const st = decodeStrokes(s.cloud);
+				const segCount = st.cdf ? st.cdf.length : 0;
+				if (!segCount || st.total <= 0) {
+					o[0] = o[1] = o[2] = 0;
+					return;
+				}
+				const target = rnd() * st.total;
+				let lo = 0;
+				let hi = segCount - 1;
+				while (lo < hi) {
+					const mid = (lo + hi) >> 1;
+					if (st.cdf[mid] < target) lo = mid + 1;
+					else hi = mid;
+				}
+				const off = lo * 4;
+				const u = rnd();
+				const sx = st.segs[off] + (st.segs[off + 2] - st.segs[off]) * u;
+				const sy = st.segs[off + 1] + (st.segs[off + 3] - st.segs[off + 1]) * u;
+				const jx = (rnd() - 0.5) * st.thick;
+				const jy = (rnd() - 0.5) * st.thick;
+				const jz = (rnd() - 0.5) * st.thick;
+				if (st.lathe) {
+					const ang = rnd() * TAU;
+					const r = Math.abs(sx) + jx * 0.5;
+					o[0] = r * Math.cos(ang);
+					o[1] = sy + jy;
+					o[2] = r * Math.sin(ang);
+				} else if (st.sym === 2) {
+					const sign = i & 1 ? -1 : 1;
+					o[0] = sx * sign + jx;
+					o[1] = sy + jy;
+					o[2] = jz * 2.2;
+				} else if (st.sym > 2) {
+					const ang = ((i % st.sym) * TAU) / st.sym;
+					const c = Math.cos(ang);
+					const sn = Math.sin(ang);
+					o[0] = sx * c - sy * sn + jx;
+					o[1] = sx * sn + sy * c + jy;
+					o[2] = jz * 2.2;
+				} else {
+					o[0] = sx + jx;
+					o[1] = sy + jy;
+					o[2] = jz * 2.2;
+				}
+			},
+		},
+		mesh: {
+			group: 'Custom',
+			get error() {
+				return meshCache.err;
+			},
+			gen(i, n, rnd, p, o, s) {
+				const m = decodeMesh(s.cloud);
+				if (!m.count || m.total <= 0) {
+					o[0] = o[1] = o[2] = 0;
+					return;
+				}
+				const target = rnd() * m.total;
+				let lo = 0;
+				let hi = m.count - 1;
+				while (lo < hi) {
+					const mid = (lo + hi) >> 1;
+					if (m.cdf[mid] < target) lo = mid + 1;
+					else hi = mid;
+				}
+				const to = lo * 3;
+				const ao = m.tris[to] * 3;
+				const bo = m.tris[to + 1] * 3;
+				const co = m.tris[to + 2] * 3;
+				const r1 = Math.sqrt(rnd());
+				const r2 = rnd();
+				const w0 = 1 - r1;
+				const w1 = r1 * (1 - r2);
+				const w2 = r1 * r2;
+				o[0] = m.verts[ao] * w0 + m.verts[bo] * w1 + m.verts[co] * w2;
+				o[1] = m.verts[ao + 1] * w0 + m.verts[bo + 1] * w1 + m.verts[co + 1] * w2;
+				o[2] = m.verts[ao + 2] * w0 + m.verts[bo + 2] * w1 + m.verts[co + 2] * w2;
+			},
+		},
 		cloud: {
 			group: 'Custom',
+			get error() {
+				return cloudCache.err;
+			},
 			gen(i, n, rnd, p, o, s) {
 				const cache = decodeCloud(s.cloud);
 				if (!cache.count) {
@@ -569,9 +1122,17 @@ function createShapes() {
 				}
 				const idx = Math.floor((i * cache.count) / (n || 1)) % cache.count;
 				const off = idx * 3;
-				o[0] = cache.pts[off];
-				o[1] = cache.pts[off + 1];
-				o[2] = cache.pts[off + 2];
+				let x = cache.pts[off];
+				let y = cache.pts[off + 1];
+				let z = cache.pts[off + 2];
+				if (cache.dither) {
+					x += (rnd() - 0.5) * cache.dither[0];
+					y += (rnd() - 0.5) * cache.dither[1];
+					z += (rnd() - 0.5) * cache.dither[2];
+				}
+				o[0] = x;
+				o[1] = y;
+				o[2] = z;
 			},
 		},
 	};
